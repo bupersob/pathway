@@ -40,7 +40,10 @@ export async function POST(req: Request) {
   try {
     const out = await geminiJson<Out>(SYSTEM, [{ role: "user", text }], SCHEMA, 0.3);
     const seen = new Set<string>();
-    const picks = (out.picks ?? []).filter((p) => {
+    // Match the slot by id, then by label, then by the one slot whose options contain the course.
+    const slotFor = (p: { slot: string; code: string }) => open.find((o) => o.id === p.slot) ?? open.find((o) => o.label === p.slot)
+      ?? (open.filter((o) => o.options.some((c) => c.code === p.code)).length === 1 ? open.find((o) => o.options.some((c) => c.code === p.code)) : undefined);
+    const picks = (out.picks ?? []).map((p) => ({ ...p, slot: slotFor(p)?.id ?? p.slot })).filter((p) => {
       const slot = open.find((o) => o.id === p.slot);
       if (!slot || seen.has(p.code) || !slot.options.some((c) => c.code === p.code)) return false;
       seen.add(p.code);

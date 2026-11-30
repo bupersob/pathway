@@ -32,7 +32,9 @@ export async function POST(req: Request) {
   try {
     const out = await geminiJson<Out>(SYSTEM, [{ role: "user", text }], SCHEMA, 0.4);
     const seen = new Set<string>();
-    const valid = (out.suggestions ?? []).filter((sg) => {
+    const fix = (sg: { id: string; code: string }) => open.find((o) => o.id === sg.id)?.id ?? open.find((o) => o.label === sg.id)?.id
+      ?? (open.filter((o) => o.options.some((c) => c.code === sg.code)).length === 1 ? open.find((o) => o.options.some((c) => c.code === sg.code))!.id : sg.id);
+    const valid = (out.suggestions ?? []).map((sg) => ({ ...sg, id: fix(sg) })).filter((sg) => {
       if (seen.has(sg.code) || !open.find((o) => o.id === sg.id)?.options.some((c) => c.code === sg.code)) return false;
       seen.add(sg.code);
       return true;

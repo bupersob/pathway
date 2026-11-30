@@ -85,14 +85,16 @@ export async function geminiJson<T>(system: string, turns: GeminiTurn[], schema:
   let lastError = "";
   let limited = false;
   const deadline = Date.now() + 40_000;
-  for (const model of await models(key)) {
+  const candidates = await models(key);
+  for (const [i, model] of candidates.entries()) {
     const left = deadline - Date.now();
     if (left < 3000) break;
     const res = await fetch(`${ENDPOINT}/${model}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(Math.min(20_000, left)),
+      // A model that has not answered in 12 s is usually stuck; the next one (often Flash-Lite) answers in about a second.
+      signal: AbortSignal.timeout(Math.min(i < candidates.length - 1 ? 12_000 : 20_000, left)),
     }).catch((e) => { lastError = `${model}: ${String(e).slice(0, 80)}`; benched.set(model, Date.now()); return undefined; });
     if (!res) continue;
     if (res.status === 404) { lastError = `model ${model} not found`; benched.set(model, Date.now()); continue; }
