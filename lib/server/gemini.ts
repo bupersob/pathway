@@ -32,6 +32,9 @@ async function models(key: string): Promise<string[]> {
   return Array.from(new Set(list)).slice(0, 8);
 }
 
+/** The model that answered most recently, for the status check. */
+export let lastModel: string | undefined;
+
 export type GeminiTurn = { role: "user" | "model"; text: string };
 
 export class AiError extends Error {
@@ -63,6 +66,7 @@ export async function geminiJson<T>(system: string, turns: GeminiTurn[], schema:
     const data = await res.json();
     const text: string | undefined = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("");
     if (!text) { lastError = "empty response"; continue; }
+    lastModel = model;
     try {
       return JSON.parse(text) as T;
     } catch {
