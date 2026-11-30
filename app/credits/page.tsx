@@ -15,6 +15,12 @@ export default function Credits() {
   const s = useStore();
   if (!s.hydrated) return <div className="page"><div className="loading-line" /></div>;
   const program = s.program.plan;
+  const prior = s.active?.terms.find((t) => t.kind === "prior")?.items ?? [];
+  const claimedInPlan = (course: string) => prior.some((i) => i.credit === "ap" && i.code === course);
+  const rows = s.ap.final.map((d) => ({ ...d, choice: (s.active ? (claimedInPlan(d.course) ? "claim" : "skip") : (s.apChoices[d.key] ?? (d.verdict === "claim" ? "claim" : "skip"))) as "claim" | "skip" }));
+  const claimHours = rows.filter((r) => r.choice === "claim").reduce((a, r) => a + r.hours, 0);
+  const allHours = rows.reduce((a, r) => a + r.hours, 0);
+  const recommended = rows.filter((r) => r.verdict === "claim").reduce((a, r) => a + r.hours, 0);
 
   return (
     <div className="page" style={{ maxWidth: 1040 }}>
@@ -32,19 +38,19 @@ export default function Credits() {
       ) : (
         <>
           <dl className="summary">
-            <div><dt>Recommended to claim</dt><dd>{s.ap.claimHours} <small>hours</small></dd></div>
-            <div><dt>Fee for those hours</dt><dd>${s.ap.claimCost}</dd></div>
-            <div><dt>Saved vs. claiming everything</dt><dd>${s.ap.savedVsAll}</dd></div>
+            <div><dt>Pathway recommends claiming</dt><dd>{recommended} <small>hours</small></dd></div>
+            <div><dt>You&rsquo;re claiming{s.active ? ` in "${s.active.name}"` : ""}</dt><dd>{claimHours} <small>hours, ${claimHours * AP_FEE_PER_HOUR}</small></dd></div>
+            <div><dt>Saved vs. claiming everything</dt><dd>${(allHours - claimHours) * AP_FEE_PER_HOUR}</dd></div>
           </dl>
 
           <div className="table-wrap">
             <table>
               <thead><tr><th>AP exam</th><th>UT course</th><th className="num">Hours</th><th>Pathway says</th><th>Why</th><th>Your choice</th></tr></thead>
               <tbody>
-                {s.ap.final.map((d) => {
+                {rows.map((d) => {
                   const v = VERDICT[d.verdict];
                   const Icon = v.icon;
-                  const choice = s.apChoices[d.key] ?? (d.verdict === "claim" ? "claim" : "skip");
+                  const choice = d.choice;
                   return (
                     <tr key={d.key}>
                       <td>{d.exam}<div className="tiny">Score {d.score}</div></td>
@@ -64,7 +70,7 @@ export default function Credits() {
               </tbody>
             </table>
           </div>
-          <p className="tiny" style={{ marginTop: 8 }}>Your choices update your current plan right away: claimed courses move to &ldquo;Credit before UT&rdquo; and the course they replace leaves your semesters.</p>
+          <p className="tiny" style={{ marginTop: 8 }}>Your choices apply to the plan you have open{s.active ? ` ("${s.active.name}")` : ""}, and update it right away: claimed courses move to &ldquo;Credit before UT&rdquo; and the course they replace leaves your semesters.</p>
         </>
       )}
 

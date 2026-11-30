@@ -3,7 +3,7 @@ import { coreOf, hoursOf, isLanguage, norm } from "./core";
 import { LAB_OF, PREREQS, SEQUENCES } from "./data/prereqs";
 import { TCCN } from "./data/tccn";
 
-export type Credit = { code: string; source: "ap" | "transfer" | "completed"; note: string };
+export type Credit = { code: string; source: "ap" | "transfer" | "completed"; note: string; kind?: "ap" | "ib" | "dual" | "transfer" | "cbe" | "ut" | "other" };
 export type Location = { kind: "semester" | "summer"; index: number };
 
 export function slotCodes(s: Slot): string[] {
@@ -13,7 +13,9 @@ export function slotCodes(s: Slot): string[] {
 /** Find the open slot a credited course fills: exact course first, then core area, then language. */
 export function matchSlot(code: string, slots: Slot[], taken: Set<string>): Slot | undefined {
   const c = norm(code);
-  const open = slots.filter((s) => !taken.has(s.id));
+  let open = slots.filter((s) => !taken.has(s.id));
+  // UT: GOV 305C or 306C alone pairs with GOV 310L, so a single one fills the later government slot.
+  if (c === "GOV 305C" || c === "GOV 306C") open = [...open].reverse();
   const exact = open.find((s) => slotCodes(s).includes(c));
   if (exact) return exact;
   const area = coreOf(c);
@@ -55,7 +57,7 @@ export function transferCredits(tccnCodes: string[]): Credit[] {
     if (!rule) continue;
     const first = rule.ut.split(" or ")[0];
     for (const part of first.split(" + ")) {
-      if (/\d/.test(part) && !/lab hour/i.test(part)) out.push({ code: norm(part), source: "transfer", note: `${rule.tccn} transfers as ${rule.ut}` });
+      if (/\d/.test(part) && !/lab hour/i.test(part)) out.push({ code: norm(part), source: "transfer", kind: "dual", note: `${rule.tccn} transfers as ${rule.ut}${rule.note ? `. ${rule.note}` : ""}` });
     }
   }
   return out;
@@ -72,11 +74,23 @@ export function buildPlan(program: ProgramPlan, profile: Profile, opts: BuildOpt
     const slot = matchSlot(cr.code, all, taken);
     if (!slot) { unused.push(cr); continue; }
     taken.add(slot.id);
-    credited.push({ ...slot, status: "credited", creditSource: cr.source, creditNote: cr.note, creditCode: cr.code });
+    credited.push({ ...slot, hours: Math.max(slot.hours, slot.code ? 0 : hoursOf(cr.code)), status: "credited", creditSource: cr.source, creditKind: cr.kind, creditNote: cr.note, creditCode: cr.code });
+  }
+  // Leftover credit can count as free electives (degrees limit lower-division electives; the note says so).
+  const shrink = new Map<string, number>();
+  for (let k = unused.length - 1; k >= 0; k--) {
+    const cr = unused[k];
+    const h = hoursOf(cr.code);
+    const fe = all.find((s) => s.fill === "free-elective" && !taken.has(s.id) && (shrink.get(s.id) ?? s.hours) > 0);
+    if (!fe || h <= 0) continue;
+    const left = (shrink.get(fe.id) ?? fe.hours) - h;
+    if (left <= 0) taken.add(fe.id); else shrink.set(fe.id, left);
+    credited.push({ id: `${fe.id}-cr-${k}`, code: cr.code, label: "Free elective", hours: h, category: "elective", fill: "free-elective", status: "credited", creditSource: cr.source, creditKind: cr.kind, creditNote: `${cr.note}. Used as a free elective; check your degree's limit on lower-division electives.`, creditCode: cr.code });
+    unused.splice(k, 1);
   }
 
   let sems: PlacedSlot[][] = program.semesters.map((sem) =>
-    sem.filter((s) => !taken.has(s.id)).map((s) => ({ ...s, status: "planned" as const })),
+    sem.filter((s) => !taken.has(s.id)).map((s) => ({ ...s, hours: shrink.get(s.id) ?? s.hours, status: "planned" as const })),
   );
 
   // Current students: drop finished semesters, carrying anything not yet completed forward.
@@ -93,7 +107,9 @@ export function buildPlan(program: ProgramPlan, profile: Profile, opts: BuildOpt
   if (opts.compact) sems = compact(sems, credited, sems.map((_, i) => Math.min(catalogLoads[i] ?? 15, opts.maxLoad)));
 
   // A lighter first term (from the readiness estimate) moves courses to the next term.
-  if (sems.length > 1 && load(sems[0]) > opts.firstLoad) sems = spill(sems, credited, sems.map((_, i) => (i === 0 ? opts.firstLoad : 99)), 1);
+  if (sems.length > 1 && load(sems[0]) > opts.firstLoad) {
+    sems = spill(sems, credited, sems.map((_, i) => (i === 0 ? opts.firstLoad : Math.min(Math.max(catalogLoads[i] ?? 15, 15), Math.max(opts.maxLoad, 17)))));
+  }
 
   const plan: Plan = { programSlug: program.slug, credited, unused, semesters: sems, summers: sems.map(() => []), firstTermLabel: startTermOf(profile) };
   return applyMoves(plan, opts.moves);
@@ -165,6 +181,9 @@ function compact(sems: PlacedSlot[][], credited: PlacedSlot[], targets: number[]
   return out.filter((s) => s.length > 0);
 }
 
+export function predecessorCodes(slot: Slot): string[] {
+  return mustPrecede(slot).flat();
+}
 function predecessorsOf(slot: Slot): string[] {
   return mustPrecede(slot).flat();
 }
@@ -247,6 +266,7 @@ function positionOfCode(plan: Plan, code: string): number | "credited" | undefin
 
 export function validate(plan: Plan, program: ProgramPlan): Issue[] {
   const issues: Issue[] = [];
+  const name = (i: number) => plan.labels?.[i] ?? `Term ${i + 1}`;
   const everything = [...plan.semesters.flat(), ...plan.summers.flat()];
   for (const slot of everything) {
     const here = position(plan, slot.id)!;
@@ -279,13 +299,20 @@ export function validate(plan: Plan, program: ProgramPlan): Issue[] {
   }
   plan.semesters.forEach((sem, i) => {
     const h = load(sem);
-    if (h > 18) issues.push({ level: "warning", message: `Term ${i + 1} has ${h} hours. Most students take 15–17; more than 18 is a heavy load.` });
-    if (h > 0 && h < 12) issues.push({ level: "info", message: `Term ${i + 1} has ${h} hours. Under 12 hours is part-time, which can affect financial aid and housing.` });
+    if (h > 18) issues.push({ level: "warning", message: `${name(i)} has ${h} hours. Most students take 15–17; more than 18 is a heavy load.` });
+    if (h > 0 && h < 12) issues.push({ level: "info", message: `${name(i)} has ${h} hours. Under 12 hours is part-time, which can affect financial aid and housing.` });
   });
   plan.summers.forEach((sum, i) => {
     const h = load(sum);
-    if (h > 14) issues.push({ level: "warning", message: `Summer after term ${i + 1} has ${h} hours, which is more than two full summer sessions usually allow.` });
+    if (h > 14) issues.push({ level: "warning", message: `The summer after ${name(i)} has ${h} hours, which is more than two full summer sessions usually allow.` });
   });
+  const codesSeen = new Map<string, string>();
+  for (const slot of [...plan.credited, ...everything]) {
+    if (!slot.code) continue;
+    const c = norm(slot.code);
+    if (codesSeen.has(c) && !/^[A-Z ]+ \d7\d|379|378|179/.test(c)) issues.push({ level: "warning", slotId: slot.id, message: `${c} appears more than once. It usually counts only once (topics courses can repeat).` });
+    else codesSeen.set(c, slot.id);
+  }
   const seen = new Set<string>();
   for (let k = issues.length - 1; k >= 0; k--) {
     const key = `${issues[k].slotId}|${issues[k].message}`;

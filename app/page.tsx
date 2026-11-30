@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Sparkles } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { PILOT_PLANS } from "@/lib/data/plans";
 import { MiniCard } from "@/components/PlanBits";
@@ -24,6 +24,7 @@ export default function Home() {
   return (
     <div className="page">
       <h1>Plan your UT Austin degree</h1>
+      <div className="crumbs" style={{ marginBottom: 12 }}><span className="tag blue"><Sparkles aria-hidden="true" /> AI advisor</span><span className="tag green">Rules from the official catalog</span><span className="tag gray">Every major</span></div>
       <p className="lead">
         A course planner for every UT Austin major. Pathway&rsquo;s AI advisor interviews you about the courses, credit, and goals you bring, then lays out a starting plan you can rearrange freely. Every requirement comes from the official UT catalog and is checked by rules, not guessed by the AI.
       </p>

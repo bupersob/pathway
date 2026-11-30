@@ -6,7 +6,8 @@ import {
   AlertCircle, AlertTriangle, BadgeCheck, Check, ChevronDown, Copy, Download, ExternalLink, GitBranch, Info, ListChecks,
   MessageSquare, Pencil, Plus, Printer, Search, Send, Sparkles, Trash2, TrendingUp, Upload, X,
 } from "lucide-react";
-import { useStore } from "@/lib/store";
+import { sanitizeSchedule, useStore } from "@/lib/store";
+import { pilotFor } from "@/lib/data/plans";
 import { PROGRAMS } from "@/lib/data/programs";
 import { buildPlan, validate } from "@/lib/engine";
 import { CORE_NAMES, coreOf, hoursOf, norm } from "@/lib/core";
@@ -43,12 +44,15 @@ function CourseSearch({ catalog, onPick, placeholder, autoFocus, id }: { catalog
     const t = q.trim().toUpperCase().replace(/\s+/g, " ");
     if (!t) return [];
     const compact = t.replace(/\s/g, "");
-    const hits = catalog.filter((c) => c.code.replace(/\s/g, "").startsWith(compact) || c.title.toUpperCase().includes(t));
-    return hits.slice(0, 30);
+    const codeHits = catalog.filter((c) => c.code.replace(/\s/g, "").startsWith(compact));
+    const words = t.split(" ").filter((w) => w.length > 1);
+    const titleHits = compact.length < 3 ? [] : catalog.filter((c) => !codeHits.includes(c) && words.every((w) => (" " + c.title.toUpperCase()).includes(" " + w)));
+    return [...codeHits, ...titleHits].slice(0, 30);
   }, [q, catalog]);
   const custom = (() => {
     const c = norm(q);
-    return /^[A-Z][A-Z ]{0,5} [\dX]\d{2}[A-Z]{0,2}$/.test(c) && !catalog.some((x) => x.code === c) ? c : undefined;
+    const compact = c.replace(/\s/g, "");
+    return /^[A-Z][A-Z ]{0,5} [\dX]\d{2}[A-Z]{0,2}$/.test(c) && !catalog.some((x) => x.code.replace(/\s/g, "") === compact) ? c : undefined;
   })();
   const choose = (c: CatalogCourse) => { onPick(c); setQ(""); setOpen(false); };
   const total = list.length + (custom ? 1 : 0);
@@ -56,6 +60,7 @@ function CourseSearch({ catalog, onPick, placeholder, autoFocus, id }: { catalog
     <div className="combo" style={{ flex: 1, minWidth: 220 }}>
       <input
         id={id} className="input" role="combobox" aria-expanded={open && total > 0} aria-controls={`${id}-list`} aria-autocomplete="list" autoComplete="off" autoFocus={autoFocus}
+        aria-activedescendant={open && total > 0 ? `${id}-opt-${act}` : undefined}
         placeholder={placeholder ?? "Search any UT course: code or title"} value={q}
         onChange={(e) => { setQ(e.target.value); setOpen(true); setAct(0); }}
         onFocus={() => setOpen(true)}
@@ -64,19 +69,20 @@ function CourseSearch({ catalog, onPick, placeholder, autoFocus, id }: { catalog
           if (e.key === "ArrowDown") { e.preventDefault(); setAct((a) => Math.min(a + 1, total - 1)); }
           else if (e.key === "ArrowUp") { e.preventDefault(); setAct((a) => Math.max(a - 1, 0)); }
           else if (e.key === "Enter") { e.preventDefault(); if (act < list.length && list[act]) choose(list[act]); else if (custom) choose({ code: custom, title: "" }); }
-          else if (e.key === "Escape") setOpen(false);
+          else if (e.key === "Escape") { if (open && (total > 0 || q)) { e.preventDefault(); e.stopPropagation(); setOpen(false); } }
         }}
       />
+      {open && q.trim().length > 1 && total === 0 && <div className="combo-list down" role="status"><div className="tiny" style={{ padding: 8 }}>No UT course matches &ldquo;{q}&rdquo;. Type a full code like &ldquo;C S 314&rdquo; to add a custom course.</div></div>}
       {open && total > 0 && (
         <div className="combo-list down" id={`${id}-list`} role="listbox">
           {list.map((c, i) => (
-            <button key={c.code} type="button" role="option" aria-selected={i === act} data-active={i === act} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(c)}>
+            <button key={c.code} id={`${id}-opt-${i}`} type="button" role="option" aria-selected={i === act} data-active={i === act} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(c)}>
               <span><span className="code">{c.code}</span> <span className="muted small">{c.title}</span></span>
               {c.gpa != null && <span className="tiny num">avg {c.gpa.toFixed(2)}</span>}
             </button>
           ))}
           {custom && (
-            <button type="button" role="option" aria-selected={act === list.length} data-active={act === list.length} onMouseDown={(e) => e.preventDefault()} onClick={() => choose({ code: custom, title: "" })}>
+            <button id={`${id}-opt-${list.length}`} type="button" role="option" aria-selected={act === list.length} data-active={act === list.length} onMouseDown={(e) => e.preventDefault()} onClick={() => choose({ code: custom, title: "" })}>
               <span>Add <span className="code">{custom}</span> as a custom course</span><span className="tiny">not in Pathway&rsquo;s list</span>
             </button>
           )}
@@ -96,7 +102,7 @@ function Card({ item, issues, dim, selected, onOpen, onDragStart }: { item: Item
       className={`pcard ${placeholder ? "ph" : ""} ${err ? "has-error" : warn ? "has-warning" : ""} ${dim ? "dim" : ""} ${selected ? "selected" : ""}`}
       draggable onDragStart={onDragStart} onDragEnd={(e) => (e.currentTarget as HTMLElement).classList.remove("dragging")}
     >
-      <button className="pcard-hit" onClick={onOpen} aria-label={`${item.code ?? item.title}, ${item.hours} hours. Open details`}>
+      <button className="pcard-hit" data-item={item.id} onClick={onOpen} aria-label={`${item.code ?? item.title}, ${item.hours} hours. Open details`}>
         <span className="pcard-top">
           <span className={placeholder ? "pcard-ph" : "code"}>{item.code ?? item.title}</span>
           <span className="card-hours">{item.hours} hr</span>
@@ -123,9 +129,9 @@ function Drawer({ item, term, terms, issues, catalog, onChange, onMove, onRemove
 }) {
   const s = useStore();
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { ref.current?.focus(); }, [item.id]);
+  useEffect(() => { if (item.code) ref.current?.focus(); }, [item.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) onClose(); };
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, [onClose]);
@@ -183,7 +189,7 @@ function Drawer({ item, term, terms, issues, catalog, onChange, onMove, onRemove
         </div>
         <div className="field">
           <label htmlFor="dr-hours">Hours</label>
-          <input id="dr-hours" className="input num" type="number" min={0} max={12} value={item.hours} onChange={(e) => onChange({ hours: Math.max(0, Math.min(12, Number(e.target.value) || 0)) })} />
+          <input id="dr-hours" className="input num" type="number" inputMode="numeric" step={1} min={0} max={12} defaultValue={item.hours} key={item.id + item.hours} onBlur={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v)) onChange({ hours: Math.max(0, Math.min(12, v)) }); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
         </div>
       </div>
       {term.kind === "prior" ? (
@@ -235,15 +241,27 @@ export function Planner() {
   const [newMenu, setNewMenu] = useState(false);
   const [pendingBranch, setPendingBranch] = useState<string>();
   const [note, setNote] = useState<string>();
+  const [flash, setFlash] = useState<string[]>([]);
+  const [undo, setUndo] = useState<{ label: string; snapshot: Schedule }>();
+  const menuRef = useRef<HTMLDivElement>(null);
+  const importRef = useRef<HTMLInputElement>(null);
+  const lastOpened = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!newMenu) return;
+    menuRef.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    const close = (e: MouseEvent | TouchEvent) => { if (!menuRef.current?.parentElement?.contains(e.target as Node)) setNewMenu(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("touchstart", close);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("touchstart", close); };
+  }, [newMenu]);
 
   const sch = s.active;
   const program = s.activeProgram.plan;
 
   // First visit after the interview: build the AI starting plan automatically.
   useEffect(() => {
-    if (!s.hydrated || s.schedules.length > 0 || !s.plan || !s.program.plan) return;
+    if (!s.hydrated || s.schedules.length > 0 || s.autoSeeded || !s.plan || !s.program.plan) return;
     s.seedFromAnswers("AI starting plan");
-  }, [s.hydrated, s.schedules.length, s.plan, s.program.plan]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [s.hydrated, s.schedules.length, s.autoSeeded, s.plan, s.program.plan]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Branch: once the other program's plan loads, seed a schedule from it.
   useEffect(() => {
@@ -265,7 +283,7 @@ export function Planner() {
   const related = useMemo(() => {
     if (!sch) return [];
     const base = sch.programName.split(/[,(]/)[0].trim();
-    return PROGRAMS.filter((p) => p.slug !== sch.programSlug && p.name.split(/[,(]/)[0].trim() === base);
+    return PROGRAMS.filter((p) => p.slug !== sch.programSlug && p.name !== sch.programName && !(pilotFor(p.slug) && pilotFor(p.slug)?.slug === sch.programSlug) && p.name.split(/[,(]/)[0].trim() === base);
   }, [sch]);
 
   if (!s.hydrated) return <div className="page wide"><div className="loading-line" /></div>;
@@ -281,7 +299,7 @@ export function Planner() {
           {s.program.error ? <p>{s.program.error} You can read this program on the <a href={`https://catalog.utexas.edu/undergraduate/programs/${s.profile.majorSlug}/`} target="_blank" rel="noreferrer">official catalog page</a>, or choose another major.</p>
             : <p>The AI advisor builds a starting plan from a short interview. You can then rearrange it however you like.</p>}
           <div className="btn-row" style={{ justifyContent: "center" }}>
-            <Link className="btn primary" href="/interview">Start the interview</Link>
+            {s.plan ? <button className="btn primary" onClick={() => s.seedFromAnswers("AI starting plan")}><Sparkles aria-hidden="true" /> Build my AI starting plan</button> : <Link className="btn primary" href="/interview">Start the interview</Link>}
             <button className="btn" onClick={() => s.loadExample("freshman")}>Show an example plan</button>
           </div>
         </div>
@@ -292,6 +310,12 @@ export function Planner() {
   const issuesFor = (id: string) => s.activeIssues.filter((i) => i.slotId === id);
   const errors = s.activeIssues.filter((i) => i.level === "error");
   const warnings = s.activeIssues.filter((i) => i.level === "warning");
+  const showChanged = (ids: string[], label: string, snapshot: Schedule) => {
+    setUndo({ label, snapshot });
+    setFlash(ids);
+    setTimeout(() => setFlash([]), 1600);
+    setTimeout(() => document.querySelector(`[data-item="${ids[0]}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+  };
   const aud = s.activeAudit;
   const located = sch.terms.flatMap((t) => t.items.map((item) => ({ item, term: t })));
   const open = located.find((x) => x.item.id === openId);
@@ -309,12 +333,18 @@ export function Planner() {
   const removeItem = (id: string) => { edit((sc) => ({ ...sc, terms: sc.terms.map((t) => ({ ...t, items: t.items.filter((i) => i.id !== id) })) })); setOpenId(undefined); };
   const addCourse = (c: CatalogCourse, termId = targetTerm) => {
     const t = sch.terms.find((x) => x.id === termId);
-    const item: Item = {
-      id: uid(), code: c.code, title: c.title, hours: hoursOf(c.code), category: coreOf(c.code) ? "core" : "major", core: coreOf(c.code),
-      status: t?.kind === "prior" ? "taken" : addStatus, credit: t?.kind === "prior" ? "other" : undefined,
-    };
-    edit((sc) => ({ ...sc, terms: sc.terms.map((x) => (x.id === termId ? { ...x, items: [...x.items, item] } : x)) }));
-    setNote(`Added ${c.code} to ${t?.label}.`);
+    const known = s.catalog.some((x) => x.code === c.code);
+    const h = hoursOf(c.code);
+    const hours = known ? h : h >= 1 && h <= 6 ? h : 3;
+    // If an open requirement lists this course as an option, fill it instead of adding an extra card.
+    const ph = sch.terms.flatMap((x) => x.items).find((i) => !i.code && optionsFor(i, s.catalog).list.some((o) => o.code === c.code));
+    const item: Item = ph
+      ? { ...ph, code: c.code, title: c.title, hours: known ? h : ph.hours, req: ph.title, status: t?.kind === "prior" ? "taken" : addStatus, credit: t?.kind === "prior" ? "other" : undefined }
+      : { id: uid(), code: c.code, title: c.title, hours, category: coreOf(c.code) ? "core" : "major", core: coreOf(c.code), status: t?.kind === "prior" ? "taken" : addStatus, credit: t?.kind === "prior" ? "other" : undefined };
+    edit((sc) => ({ ...sc, terms: sc.terms.map((x) => ({ ...x, items: x.id === termId ? [...x.items.filter((i) => i.id !== item.id), item] : x.items.filter((i) => i.id !== item.id) })) }));
+    const dup = sch.terms.some((x) => x.items.some((i) => i.code && norm(i.code) === c.code));
+    setNote(ph ? `Added ${c.code} to ${t?.label}. It fills "${ph.title}".` : `Added ${c.code} to ${t?.label}.${dup ? " It was already on your plan." : ""}`);
+    setFlash([item.id]); setTimeout(() => setFlash([]), 1600);
   };
   const addSemester = () => edit((sc) => {
     const last = [...sc.terms].reverse().find((t) => t.kind === "fall" || t.kind === "spring");
@@ -340,34 +370,42 @@ export function Planner() {
     file.text().then((txt) => {
       try {
         const d = JSON.parse(txt);
-        const imp = d?.schedule as Schedule;
-        if (!imp || !Array.isArray(imp.terms) || !imp.programSlug) throw new Error("bad file");
-        const ns: Schedule = { ...imp, id: uid(), name: `${imp.name} (imported)`, origin: "import", createdAt: Date.now() };
+        const imp = sanitizeSchedule(d?.schedule);
+        if (!imp) throw new Error("bad file");
+        if (!pilotFor(imp.programSlug) && !PROGRAMS.some((p) => p.slug === imp.programSlug)) { setNote(`That plan is for a program Pathway doesn't know ("${imp.programSlug}").`); return; }
+        const ns: Schedule = { ...imp, id: uid(), name: `${imp.name.replace(/ \(imported\)$/, "")} (imported)`.slice(0, 60), origin: "import", createdAt: Date.now() };
         s.update((p) => ({ ...p, schedules: [...p.schedules, ns], activeId: ns.id }));
-        setNote(`Imported "${imp.name}".`);
+        setNote(`Imported "${ns.name}".`);
       } catch { setNote("That file is not a Pathway plan export."); }
     });
   };
 
   return (
-    <div className={`page wide ${open ? "with-drawer" : ""}`}>
+    <div className="page wide">
       {/* Schedule bar */}
       <div className="sched-bar no-print">
         <label className="visually-hidden" htmlFor="sched">Schedule</label>
         {renaming ? (
-          <form className="btn-row" onSubmit={(e) => { e.preventDefault(); edit((sc) => ({ ...sc, name: nameDraft.trim() || sc.name })); setRenaming(false); }}>
+          <form className="btn-row" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setRenaming(false); } }} onSubmit={(e) => { e.preventDefault(); edit((sc) => ({ ...sc, name: nameDraft.trim() || sc.name })); setRenaming(false); setTimeout(() => document.getElementById("sched")?.focus(), 0); }}>
             <input className="input" style={{ width: 260 }} value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} autoFocus maxLength={60} aria-label="Schedule name" />
             <button className="btn primary sm">Save</button><button type="button" className="btn ghost sm" onClick={() => setRenaming(false)}>Cancel</button>
           </form>
         ) : (
-          <select id="sched" className="select" style={{ width: "auto", minWidth: 220, fontWeight: 600 }} value={sch.id} onChange={(e) => { s.set({ activeId: e.target.value }); setOpenId(undefined); }}>
+          <select id="sched" className="select" style={{ width: "auto", minWidth: 200, maxWidth: 320, fontWeight: 600 }} value={sch.id} onChange={(e) => { s.set({ activeId: e.target.value }); setOpenId(undefined); }}>
             {s.schedules.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </select>
         )}
         <div className="combo" style={{ position: "relative" }}>
-          <button className="btn sm" aria-haspopup="menu" aria-expanded={newMenu} onClick={() => setNewMenu((m) => !m)}><Plus aria-hidden="true" /> New plan <ChevronDown aria-hidden="true" /></button>
+          <button className="btn sm" aria-haspopup="menu" aria-expanded={newMenu} onClick={() => setNewMenu((m) => !m)} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); setNewMenu(true); } }}><Plus aria-hidden="true" /> New plan <ChevronDown aria-hidden="true" /></button>
           {newMenu && (
-            <div className="menu" role="menu" style={{ left: 0, right: "auto", top: 36, minWidth: 300 }} onMouseLeave={() => setNewMenu(false)}>
+            <div className="menu plan-menu" role="menu" ref={menuRef} onKeyDown={(e) => {
+              const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []);
+              const i = items.indexOf(document.activeElement as HTMLElement);
+              if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+              else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+              else if (e.key === "Escape") { e.preventDefault(); setNewMenu(false); (menuRef.current?.previousElementSibling as HTMLElement | null)?.focus(); }
+              else if (e.key === "Tab") setNewMenu(false);
+            }}>
               {s.plan && <button role="menuitem" onClick={() => { s.seedFromAnswers(`AI starting plan ${s.schedules.filter((x) => x.origin === "ai").length + 1}`); setNewMenu(false); }}><Sparkles aria-hidden="true" /> AI starting plan from my answers</button>}
               {program && <button role="menuitem" onClick={() => { const ns = blankSchedule(program, s.profile, "Blank plan"); s.update((p) => ({ ...p, schedules: [...p.schedules, ns], activeId: ns.id })); setNewMenu(false); }}><Plus aria-hidden="true" /> Blank plan, same major</button>}
               {related.length > 0 && <div className="menu-label">Try another option of this major</div>}
@@ -379,14 +417,15 @@ export function Planner() {
             </div>
           )}
         </div>
-        <button className="btn sm" onClick={() => { const ns: Schedule = { ...structuredClone(sch), id: uid(), name: `${sch.name} (copy)`, origin: "copy", createdAt: Date.now() }; s.update((p) => ({ ...p, schedules: [...p.schedules, ns], activeId: ns.id })); }}><Copy aria-hidden="true" /> Duplicate</button>
+        <button className="btn sm" onClick={() => { const ns: Schedule = { ...structuredClone(sch), id: uid(), name: `${sch.name.replace(/ \(copy( \d+)?\)$/, "")} (copy${s.schedules.filter((x) => x.name.startsWith(sch.name.replace(/ \(copy( \d+)?\)$/, ""))).length > 1 ? ` ${s.schedules.filter((x) => x.name.startsWith(sch.name.replace(/ \(copy( \d+)?\)$/, ""))).length}` : ""})`.slice(0, 60), origin: "copy", createdAt: Date.now() }; s.update((p) => ({ ...p, schedules: [...p.schedules, ns], activeId: ns.id })); }}><Copy aria-hidden="true" /> Duplicate</button>
         <button className="btn sm" onClick={() => { setNameDraft(sch.name); setRenaming(true); }}><Pencil aria-hidden="true" /> Rename</button>
         {confirmDel ? (
           <span className="small">Delete &ldquo;{sch.name}&rdquo;? <button className="btn sm" onClick={() => { s.update((p) => { const rest = p.schedules.filter((x) => x.id !== sch.id); return { ...p, schedules: rest, activeId: rest[0]?.id }; }); setConfirmDel(false); }}>Delete</button> <button className="btn ghost sm" onClick={() => setConfirmDel(false)}>Keep</button></span>
         ) : <button className="btn sm" onClick={() => setConfirmDel(true)}><Trash2 aria-hidden="true" /> Delete</button>}
         <span style={{ flex: 1 }} />
         <button className="btn sm" onClick={exportJson}><Download aria-hidden="true" /> Export</button>
-        <label className="btn sm" style={{ cursor: "pointer" }}><Upload aria-hidden="true" /> Import<input type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importJson(f); e.target.value = ""; }} /></label>
+        <button className="btn sm" onClick={() => importRef.current?.click()}><Upload aria-hidden="true" /> Import</button>
+        <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importJson(f); e.target.value = ""; }} />
         <button className="btn sm" onClick={() => window.print()}><Printer aria-hidden="true" /> Print</button>
       </div>
       {pendingBranch && <div className="callout blue small" style={{ marginBottom: 10 }}><Info aria-hidden="true" /><p>Building a branch plan from the catalog…</p></div>}
@@ -398,11 +437,12 @@ export function Planner() {
           <div className="crumbs">
             {program?.verified ? <span className="tag green"><BadgeCheck aria-hidden="true" /> Hand-checked against the catalog</span> : program ? <span className="tag yellow"><Info aria-hidden="true" /> Read automatically from the catalog</span> : null}
             {program && <a href={program.catalogUrl} target="_blank" rel="noreferrer" className="small">Official catalog page <ExternalLink size={13} style={{ verticalAlign: -2 }} /></a>}
-            <span>{sch.origin === "ai" ? "Started from the AI's plan" : sch.origin === "branch" ? "Branch plan" : sch.origin === "blank" ? "Blank plan" : "Your copy"}</span>
+            <span>{sch.origin === "ai" ? "Started from the AI's plan" : sch.origin === "branch" ? "Branch plan" : sch.origin === "blank" ? "Blank plan" : sch.origin === "import" ? "Imported plan" : "Your copy"}</span>
           </div>
         </div>
       </div>
 
+      <div className="print-only small" style={{ marginBottom: 8 }}>Plan &ldquo;{sch.name}&rdquo;, printed {new Date().toLocaleDateString()}. Made with Pathway, an unofficial student project not affiliated with UT Austin. Confirm with your advisor and IDA.</div>
       <dl className="summary">
         <div><dt>Hours planned</dt><dd>{aud?.hours.total ?? 0} <small>of {program?.totalHours ?? "?"}</small></dd></div>
         <div><dt>Credit already earned</dt><dd>{aud?.hours.done ?? 0} <small>hours</small></dd></div>
@@ -443,7 +483,7 @@ export function Planner() {
             return (
               <section
                 key={t.id}
-                className={`trow ${t.kind} ${over === t.id ? "drop-target" : ""} ${compactRow ? "compact" : ""}`}
+                className={`trow ${t.kind} ${over === t.id ? "drop-target" : ""} ${compactRow ? "compact empty-summer" : ""}`}
                 aria-label={`${t.label}, ${h} hours`}
                 onDragOver={(e) => { e.preventDefault(); setOver(t.id); }}
                 onDragLeave={() => setOver((o) => (o === t.id ? undefined : o))}
@@ -456,7 +496,7 @@ export function Planner() {
                 </div>
                 <div className="trow-cards">
                   {t.items.map((it) => (
-                    <Card key={it.id} item={it} issues={issuesFor(it.id)} dim={!matches(it)} selected={openId === it.id} onOpen={() => setOpenId(it.id)}
+                    <Card key={it.id} item={it} issues={issuesFor(it.id)} dim={!matches(it)} selected={openId === it.id || flash.includes(it.id)} onOpen={() => { lastOpened.current = it.id; setOpenId(it.id); }}
                       onDragStart={(e) => { e.dataTransfer.setData("text/plain", it.id); e.dataTransfer.effectAllowed = "move"; (e.currentTarget as HTMLElement).classList.add("dragging"); }} />
                   ))}
                   <button className="addbtn no-print" onClick={() => { setAddTerm(t.id); document.getElementById("qa")?.focus(); }} aria-label={`Add a course to ${t.label}`}><Plus aria-hidden="true" /> Add</button>
@@ -469,10 +509,13 @@ export function Planner() {
         </div>
 
         <div className="side no-print">
+          {undo && (
+            <div className="callout blue small" role="status"><BadgeCheck aria-hidden="true" /><p>{undo.label} <button className="linkish" onClick={() => { s.editActive(() => undo.snapshot); setUndo(undefined); }}>Undo</button></p></div>
+          )}
+          <Suggestions sch={sch} onChanged={showChanged} />
+          <AskPanel sch={sch} onChanged={showChanged} />
           <Requirements onOpen={setOpenId} />
-          <Suggestions sch={sch} />
-          <RuleCheck errors={errors} warnings={warnings} others={s.activeIssues.filter((i) => !i.slotId)} onOpen={setOpenId} />
-          <AskPanel sch={sch} />
+          <RuleCheck errors={errors} warnings={warnings.filter((i) => i.slotId)} others={s.activeIssues.filter((i) => !i.slotId)} onOpen={setOpenId} />
           <Readiness />
         </div>
       </div>
@@ -480,7 +523,7 @@ export function Planner() {
       {open && (
         <Drawer
           item={open.item} term={open.term} terms={sch.terms} issues={issuesFor(open.item.id)} catalog={s.catalog}
-          onChange={(p) => patchItem(open.item.id, p)} onMove={(tid) => moveItem(open.item.id, tid)} onRemove={() => removeItem(open.item.id)} onClose={() => setOpenId(undefined)}
+          onChange={(p) => patchItem(open.item.id, p)} onMove={(tid) => moveItem(open.item.id, tid)} onRemove={() => removeItem(open.item.id)} onClose={() => { const id = lastOpened.current; setOpenId(undefined); setTimeout(() => (document.querySelector(`[data-item="${id}"]`) as HTMLElement | null)?.focus(), 0); }}
         />
       )}
     </div>
@@ -540,7 +583,8 @@ function RuleCheck({ errors, warnings, others, onOpen }: { errors: Issue[]; warn
 }
 
 type Sugg = { id: string; code: string; reason: string; label: string; title: string };
-function Suggestions({ sch }: { sch: Schedule }) {
+type Changed = (ids: string[], label: string, snapshot: Schedule) => void;
+function Suggestions({ sch, onChanged }: { sch: Schedule; onChanged: Changed }) {
   const s = useStore();
   const [busy, setBusy] = useState(false);
   const [list, setList] = useState<Sugg[]>();
@@ -567,15 +611,17 @@ function Suggestions({ sch }: { sch: Schedule }) {
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   const accept = (x: Sugg) => {
-    s.editActive((sc) => ({ ...sc, terms: sc.terms.map((t) => ({ ...t, items: t.items.map((i) => (i.id === x.id ? { ...i, code: x.code, title: x.title, req: i.title, hours: i.hours, core: i.core ?? coreOf(x.code) } : i)) })) }));
+    const snapshot = sch;
+    s.editActive((sc) => ({ ...sc, terms: sc.terms.map((t) => ({ ...t, items: t.items.map((i) => (i.id === x.id ? { ...i, code: x.code, title: x.title, req: i.title, hours: x.code.includes(" X") ? i.hours : hoursOf(x.code), core: i.core ?? coreOf(x.code) } : i)) })) }));
     setList((l) => l?.filter((y) => y.id !== x.id));
+    onChanged([x.id], `Added ${x.code} for "${x.label}".`, snapshot);
   };
   return (
     <section className="panel" aria-label="AI course suggestions">
       <h2><Sparkles aria-hidden="true" /> AI suggestions</h2>
       {s.ai === false ? <p className="small muted">Course suggestions need the Gemini key, which is not set on this copy of the site. You can still open any &ldquo;Choose a course&rdquo; card to see its options.</p> : (
         <>
-          <p className="small muted" style={{ marginBottom: 8 }}>{openSlots.length ? `${openSlots.length} requirement${openSlots.length === 1 ? "" : "s"} still need a course. The AI picks from each requirement's real options using your goals; you decide.` : "Every requirement has a course. Nice."}</p>
+          <p className="small muted" style={{ marginBottom: 8 }}>{openSlots.length ? `${openSlots.length} requirement${openSlots.length === 1 ? "" : "s"} still need a course. The AI picks from each requirement's real options using your goals; you decide.` : "Every requirement on this plan has a course."}</p>
           {openSlots.length > 0 && <button className="btn sm" onClick={run} disabled={busy}><Sparkles aria-hidden="true" /> {busy ? "Thinking…" : list ? "Suggest again" : "Suggest courses"}</button>}
           {err && <div className="callout warn small" style={{ marginTop: 8 }}><p>{err}</p></div>}
           {list && list.length === 0 && !busy && <p className="small muted" style={{ marginTop: 8 }}>No suggestions right now.</p>}
@@ -595,7 +641,7 @@ function Suggestions({ sch }: { sch: Schedule }) {
 }
 
 type AskEntry = { q: string; a?: string; error?: string; moves?: { text: string; ok: boolean }[] };
-function AskPanel({ sch }: { sch: Schedule }) {
+function AskPanel({ sch, onChanged }: { sch: Schedule; onChanged: Changed }) {
   const s = useStore();
   const [q, setQ] = useState("");
   const [log, setLog] = useState<AskEntry[]>([]);
@@ -653,7 +699,11 @@ function AskPanel({ sch }: { sch: Schedule }) {
         if (afterIssues.length > before) results.push({ text: `Rejected moving ${hit.i.code ?? hit.i.title} to ${dest.label}: ${afterIssues.at(-1)!.message}`, ok: false });
         else { cur = trial; results.push({ text: `Moved ${hit.i.code ?? hit.i.title} to ${dest.label}. Pathway's rules found no new problems.`, ok: true }); }
       }
-      if (results.some((r) => r.ok)) s.editActive(() => cur);
+      if (results.some((r) => r.ok)) {
+        const moved = cur.terms.flatMap((t) => t.items).filter((i) => !sch.terms.find((t) => t.items.some((x) => x.id === i.id) && cur.terms.find((ct) => ct.id === t.id)?.items.some((y) => y.id === i.id))).map((i) => i.id);
+        s.editActive(() => cur);
+        onChanged(moved.length ? moved : [], `The AI moved ${results.filter((r) => r.ok).length} course${results.filter((r) => r.ok).length === 1 ? "" : "s"}.`, sch);
+      }
       entry.moves = results;
     } catch (e) { entry.error = (e as Error).message; } finally { setLog((l) => [...l.slice(0, -1), { ...entry }]); setAsking(false); }
   };
@@ -679,7 +729,7 @@ function AskPanel({ sch }: { sch: Schedule }) {
           <div className="chips" style={{ marginBottom: 8 }}>{suggestions.map((t) => <button key={t} className="chip" style={{ textAlign: "left" }} onClick={() => ask(t)} disabled={asking}>{t}</button>)}</div>
           <form className="compose-row" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
             <label className="visually-hidden" htmlFor="ask">Question about your plan</label>
-            <input id="ask" className="input" placeholder="Ask a question or request a change" value={q} onChange={(e) => setQ(e.target.value)} disabled={asking} />
+            <input id="ask" className="input" placeholder="Ask or request a change" value={q} onChange={(e) => setQ(e.target.value)} disabled={asking} />
             <button className="btn primary" aria-label="Ask" disabled={asking || !q.trim()}><Send aria-hidden="true" /></button>
           </form>
         </>

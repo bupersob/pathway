@@ -46,8 +46,8 @@ export const CREDIT_LABEL: Record<CreditKind, string> = {
 
 function itemFromSlot(s: PlacedSlot | Slot, status: ItemStatus = "planned"): Item {
   const p = s as PlacedSlot;
-  const credit: CreditKind | undefined = p.status === "credited" ? (p.creditSource === "ap" ? "ap" : p.creditSource === "transfer" ? "transfer" : "ut") : undefined;
-  const filledBy = credit && !s.code && p.creditCode ? p.creditCode : undefined;
+  const credit: CreditKind | undefined = p.status === "credited" ? (p.creditKind ?? (p.creditSource === "ap" ? "ap" : p.creditSource === "transfer" ? "transfer" : "ut")) : undefined;
+  const filledBy = credit && p.creditCode && (!s.code || norm(p.creditCode) !== norm(s.code)) ? p.creditCode : undefined;
   return {
     id: uid(), code: filledBy ?? s.code, title: filledBy ? p.creditNote ?? s.label : s.label, hours: s.hours, category: s.category, core: s.core, fill: s.fill, alts: s.alts,
     slotId: s.id, req: filledBy ? s.label : undefined, status: credit ? "taken" : status, credit, note: p.creditNote,
@@ -73,7 +73,7 @@ export function seedSchedule(plan: Plan, program: ProgramPlan, profile: Profile,
   const terms: Term[] = [{ id: "prior", label: "Credit before UT", kind: "prior", items: [] }];
   for (const c of plan.credited) terms[0].items.push(itemFromSlot(c));
   for (const u of plan.unused) {
-    terms[0].items.push({ id: uid(), code: u.code, title: u.note, hours: hoursOf(u.code), category: "elective", status: "taken", credit: u.source === "ap" ? "ap" : u.source === "transfer" ? "transfer" : "ut", note: `${u.note}. Not required by this degree.` });
+    terms[0].items.push({ id: uid(), code: u.code, title: u.note.split(". ")[0], hours: hoursOf(u.code), category: "elective", status: "taken", credit: (u as { kind?: CreditKind }).kind ?? (u.source === "ap" ? "ap" : u.source === "transfer" ? "transfer" : "ut"), note: `${u.note}. Pathway found no requirement in this degree that it fills, and no free elective room left. Ask your advisor whether it can count.` });
   }
   labels.forEach((l, i) => {
     terms.push({ id: uid(), label: l, kind: l.startsWith("Fall") ? "fall" : "spring", items: plan.semesters[i].map((s) => itemFromSlot(s)) });
@@ -97,6 +97,7 @@ export function scheduleToPlan(s: Schedule): Plan {
   const credited: PlacedSlot[] = [];
   const semesters: PlacedSlot[][] = [];
   const summers: PlacedSlot[][] = [];
+  const labels: string[] = [];
   const toSlot = (i: Item, status: PlacedSlot["status"]): PlacedSlot => ({
     id: i.id, code: i.code, alts: i.alts, label: i.title, hours: i.hours, category: i.category, core: i.core, fill: i.fill, status,
   });
@@ -108,9 +109,10 @@ export function scheduleToPlan(s: Schedule): Plan {
       continue;
     }
     semesters.push(t.items.map((i) => toSlot(i, "planned")));
+    labels.push(t.label);
     summers[semesters.length - 1] = summers[semesters.length - 1] ?? [];
   }
-  return { programSlug: s.programSlug, credited, unused: [], semesters, summers, firstTermLabel: s.terms.find((t) => t.kind !== "prior")?.label ?? "" };
+  return { programSlug: s.programSlug, credited, unused: [], semesters, summers, firstTermLabel: s.terms.find((t) => t.kind !== "prior")?.label ?? "", labels };
 }
 
 export type ReqStatus = "done" | "planned" | "choose" | "missing";
@@ -153,6 +155,7 @@ export function optionsFor(item: Item | Slot, catalog: CatalogCourse[]): { hint:
   const alts = [((item as Item).code), ...(item.alts ?? [])].filter(Boolean).map((c) => norm(c!));
   if (alts.length > 1) return { hint: "Any of these courses satisfies this requirement.", list: alts.map((c) => catalog.find((x) => x.code === c) ?? { code: c, title: "" }) };
   const core = item.core;
+  if (core === "090") return { hint: "Every first-year student takes one Signature Course. Topics change each semester; pick one in the course schedule.", list: ["UGS 302", "UGS 303"].map((c) => catalog.find((x) => x.code === c) ?? { code: c, title: "First-Year Signature Course" }) };
   if (core && !item.code) {
     const list = catalog.filter((c) => coreOf(c.code) === core);
     return { hint: "Common courses for this core area. UT's core list has many more; search the catalog or ask the AI.", list };

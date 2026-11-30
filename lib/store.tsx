@@ -4,12 +4,13 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { ChatMessage, Issue, Plan, Profile, ProgramPlan, Status } from "./types";
 import { pilotFor } from "./data/plans";
 import { apDecisions, apSummary, type ApDecision } from "./ap";
-import { buildPlan, transferCredits, validate, type Credit, type Location } from "./engine";
+import { buildPlan, predecessorCodes, transferCredits, validate, type Credit, type Location } from "./engine";
 import { readiness, type GradeData, type Readiness } from "./readiness";
 import type { Topic } from "./scripted";
 import { coreOf, hoursOf, isLanguage, norm } from "./core";
 import { audit, scheduleToPlan, seedSchedule, uid, type CatalogCourse, type Item, type Schedule } from "./schedule";
 import { PILOT_PLANS } from "./data/plans";
+import { PROGRAMS } from "./data/programs";
 
 type Saved = {
   status?: Status;
@@ -21,6 +22,8 @@ type Saved = {
   interviewDone: boolean;
   schedules: Schedule[];
   activeId?: string;
+  /** Set once Pathway has auto-built the first plan, so deleting every plan stays deleted. */
+  autoSeeded?: boolean;
 };
 
 const EMPTY_PROFILE: Profile = { apScores: [], transfer: [], completed: [] };
@@ -58,13 +61,79 @@ type Ctx = Saved & {
 
 const StoreCtx = createContext<Ctx | null>(null);
 
+const ABBR: Record<string, string> = {
+  Intro: "Introduction to", Introductn: "Introduction", Surv: "Survey", Thru: "Through", Renais: "Renaissance", Medvl: "Medieval", Amer: "American", Hist: "History",
+  Prin: "Principles", Princ: "Principles", Fund: "Fundamentals", Fundmtls: "Fundamentals", Engr: "Engineering", Engin: "Engineering", Comp: "Computer", Sci: "Science",
+  Mgmt: "Management", Lit: "Literature", Lang: "Language", Govt: "Government", Psych: "Psychology", Stat: "Statistics", Stats: "Statistics", Calc: "Calculus",
+  Diff: "Differential", Eqns: "Equations", Elem: "Elements", Gen: "General", Lab: "Lab", Phys: "Physics", Chem: "Chemistry", Biol: "Biology", Tech: "Technology",
+  Wrtg: "Writing", Res: "Research", Dsgn: "Design", Sys: "Systems", Anlys: "Analysis", Org: "Organization", Arch: "Architecture", Econ: "Economics", Microecon: "Microeconomics", Macroecon: "Macroeconomics",
+};
+function cleanTitle(t: string): string {
+  return t.replace(/-(Wb|Fri|Mon|Tue|Wed|Thu|Hn|Ls|Ia|Es|Ws)$/i, "").split(" ").map((w) => ABBR[w] ?? w).join(" ").replace(/\bTo To\b/g, "To").replace(/\b(And|Of|The|In|For|To|With|On|At)\b/g, (m) => m.toLowerCase()).replace(/^./, (c) => c.toUpperCase());
+}
+
+const arr = <T,>(v: unknown, keep: (x: unknown) => boolean = () => true): T[] => (Array.isArray(v) ? (v.filter(keep) as T[]) : []);
+const isObj = (x: unknown): x is Record<string, unknown> => Boolean(x) && typeof x === "object" && !Array.isArray(x);
+
+/** Drops anything malformed from a saved or imported schedule. Returns undefined if nothing usable is left. */
+export function sanitizeSchedule(raw: unknown): Schedule | undefined {
+  if (!isObj(raw) || typeof raw.programSlug !== "string" || !raw.programSlug) return undefined;
+  const terms = arr<Record<string, unknown>>(raw.terms, isObj).map((t) => ({
+    id: typeof t.id === "string" ? t.id : uid(),
+    label: typeof t.label === "string" ? t.label : "Term",
+    kind: (["prior", "fall", "spring", "summer"].includes(t.kind as string) ? t.kind : "fall") as Schedule["terms"][number]["kind"],
+    items: arr<Record<string, unknown>>(t.items, isObj)
+      .filter((i) => typeof i.title === "string" || typeof i.code === "string")
+      .map((i) => ({
+        ...(i as unknown as Item),
+        id: typeof i.id === "string" ? i.id : uid(),
+        title: typeof i.title === "string" ? i.title : String(i.code ?? ""),
+        hours: Number.isFinite(Number(i.hours)) ? Math.max(0, Math.min(12, Math.round(Number(i.hours)))) : 3,
+        category: (["major", "core", "elective", "language"].includes(i.category as string) ? i.category : "major") as Item["category"],
+        status: (["planned", "progress", "taken"].includes(i.status as string) ? i.status : "planned") as Item["status"],
+      })),
+  }));
+  if (!terms.some((t) => t.kind === "prior")) terms.unshift({ id: "prior", label: "Credit before UT", kind: "prior", items: [] });
+  return {
+    id: typeof raw.id === "string" ? raw.id : uid(),
+    name: typeof raw.name === "string" && raw.name.trim() ? raw.name.slice(0, 60) : "Imported plan",
+    programSlug: raw.programSlug,
+    programName: typeof raw.programName === "string" ? raw.programName : pilotFor(raw.programSlug)?.name ?? PROGRAMS.find((p) => p.slug === raw.programSlug)?.name ?? raw.programSlug,
+    terms,
+    createdAt: Number(raw.createdAt) || Date.now(),
+    origin: (["ai", "blank", "branch", "copy", "import"].includes(raw.origin as string) ? raw.origin : "import") as Schedule["origin"],
+  };
+}
+
 function readSaved(): Saved {
   try {
     const raw = window.localStorage.getItem(KEY);
     if (!raw) return EMPTY;
-    const v = JSON.parse(raw) as Saved;
-    if (!v || typeof v !== "object") return EMPTY;
-    return { ...EMPTY, ...v, profile: { ...EMPTY_PROFILE, ...(v.profile ?? {}) }, schedules: Array.isArray(v.schedules) ? v.schedules : [], asked: Array.isArray(v.asked) ? v.asked : [], messages: Array.isArray(v.messages) ? v.messages : [] };
+    const v = JSON.parse(raw) as Record<string, unknown>;
+    if (!isObj(v)) return EMPTY;
+    const prof = isObj(v.profile) ? v.profile : {};
+    const profile: Profile = {
+      ...EMPTY_PROFILE,
+      ...(prof as Partial<Profile>),
+      apScores: arr(prof.apScores, (x) => isObj(x) && typeof x.exam === "string"),
+      transfer: arr(prof.transfer, (x) => typeof x === "string"),
+      completed: arr(prof.completed, (x) => typeof x === "string"),
+      prior: arr(prof.prior, (x) => isObj(x) && typeof x.code === "string"),
+    };
+    const schedules = arr<unknown>(v.schedules).map(sanitizeSchedule).filter(Boolean) as Schedule[];
+    return {
+      ...EMPTY,
+      status: v.status === "incoming" || v.status === "current" ? v.status : undefined,
+      profile,
+      messages: arr(v.messages, (m) => isObj(m) && typeof m.text === "string"),
+      asked: arr(v.asked, (x) => typeof x === "string"),
+      apChoices: isObj(v.apChoices) ? (v.apChoices as Saved["apChoices"]) : {},
+      moves: isObj(v.moves) ? (v.moves as Saved["moves"]) : {},
+      interviewDone: Boolean(v.interviewDone),
+      autoSeeded: Boolean(v.autoSeeded),
+      schedules,
+      activeId: typeof v.activeId === "string" ? v.activeId : undefined,
+    };
   } catch {
     return EMPTY;
   }
@@ -154,7 +223,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const ensureProgram = useCallback((sl: string) => {
     if (!sl || pilotFor(sl)) return;
     setRemote((r) => {
-      if (r[sl]) return r;
+      if (r[sl] && !r[sl].error) return r;
       fetch(`/api/program?slug=${encodeURIComponent(sl)}`)
         .then(async (res) => {
           const d = await res.json();
@@ -180,12 +249,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const decisions = apDecisions(profile.apScores, p, profile.completed);
     const ap = apSummary(decisions, saved.apChoices);
     const credits: Credit[] = [
-      ...profile.completed.map((c) => ({ code: norm(c), source: "completed" as const, note: "Completed at UT" })),
-      ...ap.final.filter((d) => d.final === "claim").map((d) => ({ code: d.course, source: "ap" as const, note: `AP ${d.exam}: ${d.score}` })),
+      ...profile.completed.map((c) => ({ code: norm(c), source: "completed" as const, kind: "ut" as const, note: "Completed at UT" })),
+      ...ap.final.filter((d) => d.final === "claim").map((d) => ({ code: d.course, source: "ap" as const, kind: "ap" as const, note: `AP ${d.exam}: ${d.score}` })),
       ...transferCredits(profile.transfer),
-      ...(profile.prior ?? []).map((c) => ({ code: norm(c.code), source: "transfer" as const, note: c.note ?? `${c.credit === "ib" ? "IB" : c.credit === "cbe" ? "Credit by exam" : c.credit === "dual" ? "Dual credit" : "College credit"}: ${norm(c.code)}` })),
+      ...(profile.prior ?? []).map((c) => ({ code: norm(c.code), source: "transfer" as const, kind: c.credit, note: c.note ?? `${c.credit === "ib" ? "IB" : c.credit === "cbe" ? "Credit by exam" : c.credit === "dual" ? "Dual credit" : "College credit"}: ${norm(c.code)}` })),
     ];
     const ready = readiness(profile, p, grades);
+    const creditedCodes = new Set(credits.map((c) => c.code));
+    ready.gateways = ready.gateways.filter((g) => !creditedCodes.has(g.code));
+    if (credits.some((c) => /^M 408[CKNR]$/.test(c.code))) ready.notes = ready.notes.filter((n) => !/start the math sequence/.test(n));
     const plan = buildPlan(p, profile, { credits, maxLoad: ready.maxLoad, firstLoad: ready.firstLoad, compact: true, moves: saved.moves });
     return { decisions, ap, credits, ready, plan, issues: validate(plan, p) };
   }, [program.plan, profile, saved.apChoices, saved.moves, grades]);
@@ -201,7 +273,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const catalog = useMemo<CatalogCourse[]>(() => {
     const map = new Map<string, CatalogCourse>();
-    if (grades) for (const [code, v] of Object.entries(grades.courses)) map.set(code, { code, title: v.t, gpa: v.gpa });
+    if (grades) for (const [code, v] of Object.entries(grades.courses)) {
+      const num = Number(code.match(/ (\d)(\d\d)/)?.[2] ?? 0);
+      if (num >= 80) continue; // 380-399 and similar are graduate courses
+      map.set(code, { code, title: cleanTitle(v.t), gpa: v.gpa });
+    }
     for (const p of PILOT_PLANS) for (const sl of p.semesters.flat()) if (sl.code) map.set(norm(sl.code), { code: norm(sl.code), title: sl.label, gpa: map.get(norm(sl.code))?.gpa });
     return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
   }, [grades]);
@@ -222,7 +298,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const seedFromAnswers = useCallback((name?: string) => {
     if (!derived.plan || !program.plan) return undefined;
     const sch = seedSchedule(derived.plan, program.plan, profile, name ?? "AI starting plan");
-    setSaved((prev) => ({ ...prev, schedules: [...prev.schedules, sch], activeId: sch.id }));
+    setSaved((prev) => ({ ...prev, schedules: [...prev.schedules, sch], activeId: sch.id, autoSeeded: true }));
     return sch.id;
   }, [derived.plan, program.plan, profile]);
 
@@ -233,7 +309,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const prog = cur ? programFor(cur.programSlug).plan : undefined;
       if (!cur || !prog) return next;
       const terms = cur.terms.map((t) => ({ ...t, items: [...t.items] }));
-      const prior = terms.find((t) => t.kind === "prior")!;
+      let prior = terms.find((t) => t.kind === "prior");
+      if (!prior) { prior = { id: "prior", label: "Credit before UT", kind: "prior", items: [] }; terms.unshift(prior); }
       const code = norm(d.course);
       const existing = prior.items.findIndex((i) => i.credit === "ap" && (i.apKey === d.key || norm(i.code ?? "") === code));
       if (choice === "claim" && existing < 0) {
@@ -257,7 +334,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             termId = terms.filter((t) => t.kind === "fall" || t.kind === "spring")[si]?.id;
           }
         }
-        if (back) (terms.find((t) => t.id === termId) ?? terms.find((t) => t.kind !== "prior"))!.items.push({ ...back, id: uid() });
+        if (back) {
+          const dest = (terms.find((t) => t.id === termId) ?? terms.find((t) => t.kind !== "prior"))!;
+          const restored = { ...back, id: uid() };
+          dest.items.push(restored);
+          // Anything in that term that builds on the restored course moves one semester later.
+          const sems = terms.filter((t) => t.kind === "fall" || t.kind === "spring");
+          const next = sems[sems.indexOf(dest) + 1];
+          const codes = [restored.code, ...(restored.alts ?? [])].filter(Boolean).map((c) => norm(c!));
+          if (next && codes.length) {
+            const dependents = dest.items.filter((i) => i !== restored && predecessorCodes({ id: i.id, code: i.code, alts: i.alts, label: i.title, hours: i.hours, category: i.category }).some((c) => codes.includes(c)));
+            dest.items = dest.items.filter((i) => !dependents.includes(i));
+            next.items.push(...dependents);
+          }
+        }
       }
       return { ...next, schedules: prev.schedules.map((x) => (x.id === cur.id ? { ...cur, terms } : x)) };
     });

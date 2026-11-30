@@ -51,7 +51,10 @@ export function hoursOf(code: string): number {
   return m ? Number(m[1]) : 3;
 }
 
+/** UT numbering: the last two digits 20-79 are upper division; 80-99 are graduate courses. */
 export function upperDivision(code: string): boolean {
-  const m = norm(code).match(/ \d(\d)\d[A-Z]*$/);
-  return m ? Number(m[1]) >= 2 : false;
+  const m = norm(code).match(/ \d(\d\d)[A-Z]*$/);
+  if (!m) return false;
+  const n = Number(m[1]);
+  return n >= 20 && n <= 79;
 }

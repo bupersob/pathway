@@ -17,6 +17,8 @@ export default function Sources() {
       <ul className="prose">
         <li><strong>Interview.</strong> Google Gemini reads your answers in plain language and turns them into a structured profile: major, GPA, AP scores, prior courses, work hours, and goals. Pathway checks every field it returns (for example, an AP exam name must match UT&rsquo;s list) before using it.</li>
         <li><strong>Plan questions.</strong> On the plan page you can ask why a term is hard or ask for a change. The AI only sees your plan and Pathway&rsquo;s data. When it proposes moving a course, the rule engine re-checks the whole plan and rejects the move if it breaks a prerequisite.</li>
+        <li><strong>Starting plan.</strong> From your answers, Pathway&rsquo;s rule engine builds a complete first plan: credit you already have is applied, early terms are balanced for your workload, and the plan becomes yours to edit.</li>
+        <li><strong>Course suggestions.</strong> For each requirement that still needs a course, the AI picks one from that requirement&rsquo;s real options and explains the fit with your goals. You accept or dismiss each one.</li>
         <li><strong>Without a key.</strong> If the site has no AI key, the interview switches to guided questions with rule-based answer parsing, and everything else still works.</li>
       </ul>
 

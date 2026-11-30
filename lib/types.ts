@@ -66,6 +66,7 @@ export type PlacedSlot = Slot & {
   creditSource?: CreditSource;
   /** The specific course that earned the credit (for placeholders filled by AP or transfer). */
   creditCode?: string;
+  creditKind?: "ap" | "ib" | "dual" | "transfer" | "cbe" | "ut" | "other";
   creditNote?: string;
 };
 
@@ -74,10 +75,12 @@ export type Plan = {
   /** Index 0 = credit already earned before/at UT. Remaining entries are semesters. */
   credited: PlacedSlot[];
   /** Credit the student has that this degree does not use. */
-  unused: { code: string; source: "ap" | "transfer" | "completed"; note: string }[];
+  unused: { code: string; source: "ap" | "transfer" | "completed"; note: string; kind?: "ap" | "ib" | "dual" | "transfer" | "cbe" | "ut" | "other" }[];
   semesters: PlacedSlot[][];
   summers: PlacedSlot[][];
   firstTermLabel: string;
+  /** Names of the semesters (e.g. "Fall 2027"), used in rule-check messages. */
+  labels?: string[];
 };
 
 export type Issue = {

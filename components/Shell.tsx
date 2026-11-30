@@ -38,7 +38,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const counts: Record<string, string | undefined> = {
     "/plan": s.activeIssues.filter((i) => i.level === "error").length ? `${s.activeIssues.filter((i) => i.level === "error").length} to fix` : s.schedules.length > 1 ? `${s.schedules.length} plans` : undefined,
-    "/credits": s.decisions.length ? String(s.decisions.length) : undefined,
+    "/credits": undefined,
   };
 
   return (

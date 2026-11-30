@@ -5,40 +5,47 @@ import { useMemo } from "react";
 import { ExternalLink, Sun } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { summerOptions, SUMMER_RULES } from "@/lib/summer";
-import { startTermOf, termLabels } from "@/lib/engine";
+import { scheduleToPlan } from "@/lib/schedule";
 
 export default function Summer() {
   const s = useStore();
-  const plan = s.plan;
-  const options = useMemo(() => (plan ? summerOptions(plan) : []), [plan]);
+  const sch = s.active;
+  const plan = useMemo(() => (sch ? scheduleToPlan(sch) : undefined), [sch]);
+  const options = useMemo(() => (plan ? summerOptions(plan).map((o) => ({ ...o, rules: o.rules.filter((r, i, a) => a.findIndex((x) => x.tccn === r.tccn) === i) })) : []), [plan]);
   if (!s.hydrated) return <div className="page"><div className="loading-line" /></div>;
-  const done = s.profile.status === "current" ? s.profile.semestersDone ?? 0 : 0;
-  const labels = termLabels(startTermOf(s.profile), done + (plan?.semesters.length ?? 8) + 1).slice(done);
-  const springs = labels.map((l, i) => ({ l, i })).filter((x) => x.l.startsWith("Spring") && x.i < (plan?.semesters.length ?? 0));
-  const planned = plan ? plan.summers.flatMap((sum, i) => sum.map((slot) => ({ slot, i }))) : [];
+  const labels = plan?.labels ?? [];
+  const summerTerms = sch?.terms.filter((t) => t.kind === "summer") ?? [];
+  const planned = summerTerms.flatMap((t) => t.items.map((slot) => ({ slot, label: t.label })));
 
   const toSummer = (id: string, term: number) => {
+    if (!sch) return;
     // The summer right before the term the course was planned for, so it frees that term.
-    const spring = springs.filter((x) => x.i < term).pop() ?? springs[0];
-    if (!spring) return;
-    s.update((p) => ({ ...p, moves: { ...p.moves, [id]: { kind: "summer", index: spring.i } } }));
+    const semIds = sch.terms.filter((t) => t.kind === "fall" || t.kind === "spring").map((t) => t.id);
+    const targetIdx = sch.terms.findIndex((t) => t.id === semIds[term]);
+    const before = sch.terms.slice(0, Math.max(targetIdx, 0)).filter((t) => t.kind === "summer").pop() ?? summerTerms[0];
+    if (!before) return;
+    s.editActive((sc) => {
+      const it = sc.terms.flatMap((t) => t.items).find((i) => i.id === id);
+      if (!it) return sc;
+      return { ...sc, terms: sc.terms.map((t) => ({ ...t, items: t.id === before.id ? [...t.items, it] : t.items.filter((i) => i.id !== id) })) };
+    });
   };
 
   return (
     <div className="page" style={{ maxWidth: 1040 }}>
       <h1>Summer courses</h1>
-      <p className="lead">Texas community colleges number their courses with the Texas Common Course Numbering System, and UT publishes how each one transfers. Pathway matches those courses to the open requirements in your plan.</p>
+      <p className="lead">Optional. Texas community colleges number their courses with the Texas Common Course Numbering System, and UT publishes how each one transfers. Pathway matches those courses to the open requirements in your plan.</p>
 
       {s.profile.summers === false && <div className="callout" style={{ marginBottom: 16 }}><Sun aria-hidden="true" /><p>You said you don&rsquo;t plan to take summer classes. These options are here in case that changes.</p></div>}
 
       {!plan ? (
-        <div className="empty"><h2>No plan yet</h2><p>Pick a major in the interview first.</p><Link className="btn primary" href="/interview">Go to the interview</Link></div>
+        <div className="empty"><h2>No plan yet</h2><p>Build a plan first; summer options come from the requirements still open on it.</p><Link className="btn primary" href="/interview">Go to the interview</Link></div>
       ) : (
         <>
           {planned.length > 0 && (
             <>
               <h2>On your summer plan</h2>
-              <ul className="prose">{planned.map(({ slot, i }) => <li key={slot.id}><span className="code">{slot.code ?? slot.label}</span> in Summer {labels[i]?.split(" ")[1]}</li>)}</ul>
+              <ul className="prose">{planned.map(({ slot, label }) => <li key={slot.id}><span className="code">{slot.code ?? slot.title}</span> in {label}</li>)}</ul>
             </>
           )}
           <h2>Requirements you could take at a community college</h2>
@@ -59,7 +66,7 @@ export default function Summer() {
                         {o.rules.slice(0, 4).map((r) => <div key={r.tccn}>{r.ut}</div>)}
                         {Array.from(new Set(o.rules.map((r) => r.note).filter(Boolean))).map((n) => <div key={n} className="tiny" style={{ marginTop: 4 }}>{n}</div>)}
                       </td>
-                      <td>{springs.length > 0 && <button className="btn sm" onClick={() => toSummer(o.slot.id, o.term)}><Sun aria-hidden="true" /> Plan for summer</button>}</td>
+                      <td>{summerTerms.length > 0 && <button className="btn sm" onClick={() => toSummer(o.slot.id, o.term)}><Sun aria-hidden="true" /> Plan for summer</button>}</td>
                     </tr>
                   ))}
                 </tbody>

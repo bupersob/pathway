@@ -39,13 +39,13 @@ const ece: ProgramPlan = {
   ],
   semesters: [
     [c("ECE 302", "Introduction to Electrical Engineering", 3, "major", { alts: ["ECE 302H"], core: "093" }), c("ECE 306", "Introduction to Computing", 3), rhe(), c("M 408C", "Differential and Integral Calculus", 4, "major", { core: "020", alts: ["M 408K"] }), sig()],
-    [c("ECE 319K", "Introduction to Embedded Systems", 3, "major", { alts: ["ECE 319H"] }), c("M 408D", "Sequences, Series, and Multivariable Calculus", 4, "major", { alts: ["M 408L"] }), c("PHY 303K", "Engineering Physics I", 3, "major", { core: "030" }), c("PHY 105M", "Laboratory for Physics 303K", 1), sbs()],
+    [c("ECE 319K", "Introduction to Embedded Systems", 3, "major", { alts: ["ECE 319H"] }), c("M 408D", "Sequences, Series, and Multivariable Calculus", 4, "major", { alts: ["M 408L", "M 408M"] }), c("PHY 303K", "Engineering Physics I", 3, "major", { core: "030" }), c("PHY 105M", "Laboratory for Physics 303K", 1), sbs()],
     [c("ECE 411", "Circuit Theory", 4), c("M 427J", "Differential Equations with Linear Algebra", 4), c("PHY 303L", "Engineering Physics II", 3, "major", { core: "030" }), c("PHY 105N", "Laboratory for Physics 303L", 1), vapa()],
-    [c("ECE 312", "Software Design and Implementation I", 3, "major", { alts: ["ECE 312H"] }), c("ECE 313", "Linear Systems and Signals", 3), c("M 340L", "Matrices and Matrix Calculations", 3), c("E 316L", "Masterworks of Literature", 3, "core", { core: "040", alts: ["E 316M", "E 316N", "E 316P"] }), c("GOV 310L", "American and Texas Government", 3, "core", { core: "070" })],
+    [c("ECE 312", "Software Design and Implementation I", 3, "major", { alts: ["ECE 312H"] }), c("ECE 313", "Linear Systems and Signals", 3), c("M 340L", "Matrices and Matrix Calculations", 3), c("E 316L", "Masterworks of Literature", 3, "core", { core: "040", alts: ["E 316M", "E 316N", "E 316P"] }), c("GOV 310L", "American and Texas Government", 3, "core", { core: "070", alts: ["GOV 305C", "GOV 306C"] })],
     [c("ECE 333T", "Engineering Communication", 3), c("ECE 351K", "Probability and Random Processes", 3), ph("Advanced technical component: math", 4, "major", "choice"), ph("Advanced technical component: lab", 4, "major", "choice"), ph("Advanced technical component: core course", 3, "major", "choice")],
     [ph("Advanced technical elective (upper-division ECE or ECE 316)", 3, "major", "choice"), ph("Free elective: math or basic science", 4, "elective", "free-elective"), fe(4), ph("Advanced technical component: core course", 3, "major", "choice"), ph("Advanced technical component elective", 3, "major", "choice")],
     [c("ECE 364D", "Introduction to Engineering Design", 3, "major", { alts: ["ECE 364E"] }), ush(), fe(3), ph("Advanced technical component electives", 6, "major", "choice")],
-    [ph("Senior Design Project (ECE 464C/G/H/K/R/S)", 4, "major", "choice"), c("GOV 312L", "Issues and Policies in American Government", 3, "core", { core: "070" }), ush(), ph("Advanced technical component elective", 3, "major", "choice"), fe(3)],
+    [ph("Senior Design Project (ECE 464C/G/H/K/R/S)", 4, "major", "choice"), c("GOV 312L", "Issues and Policies in American Government", 3, "core", { core: "070", alts: ["GOV 305C", "GOV 306C"] }), ush(), ph("Advanced technical component elective", 3, "major", "choice"), fe(3)],
   ],
 };
 
@@ -62,9 +62,9 @@ const cs: ProgramPlan = {
   ],
   semesters: [
     [c("C S 312", "Introduction to Programming", 3, "major", { core: "093" }), c("M 408C", "Differential and Integral Calculus", 4, "major", { alts: ["M 408N"], core: "020" }), ush(), sbs(), sig()],
-    [c("C S 311", "Discrete Mathematics for Computer Science", 3, "major", { alts: ["C S 311H"] }), c("C S 314", "Data Structures", 3, "major", { alts: ["C S 314H"] }), c("M 408D", "Sequences, Series, and Multivariable Calculus", 4, "major", { alts: ["M 408S"] }), ush(), rhe()],
-    [c("C S 429", "Computer Organization and Architecture", 4, "major", { alts: ["C S 429H"] }), c("SDS 321", "Introduction to Probability and Statistics", 3, "major", { alts: ["M 362K"] }), c("GOV 310L", "American and Texas Government", 3, "core", { core: "070" }), vapa(), c("C S 103F", "Ethical Foundations of Computer Science", 1)],
-    [c("C S 439", "Principles of Computer Systems", 4, "major", { alts: ["C S 439H"] }), ph("Upper-division C S", 3, "major", "upper-division"), c("M 340L", "Matrices and Matrix Calculations", 3, "major", { alts: ["M 341"] }), c("GOV 312L", "Issues and Policies in American Government", 3, "core", { core: "070" }), fe(3)],
+    [c("C S 311", "Discrete Mathematics for Computer Science", 3, "major", { alts: ["C S 311H"] }), c("C S 314", "Data Structures", 3, "major", { alts: ["C S 314H"] }), c("M 408D", "Sequences, Series, and Multivariable Calculus", 4, "major", { alts: ["M 408S", "M 408M"] }), ush(), rhe()],
+    [c("C S 429", "Computer Organization and Architecture", 4, "major", { alts: ["C S 429H"] }), c("SDS 321", "Introduction to Probability and Statistics", 3, "major", { alts: ["M 362K"] }), c("GOV 310L", "American and Texas Government", 3, "core", { core: "070", alts: ["GOV 305C", "GOV 306C"] }), vapa(), c("C S 103F", "Ethical Foundations of Computer Science", 1)],
+    [c("C S 439", "Principles of Computer Systems", 4, "major", { alts: ["C S 439H"] }), ph("Upper-division C S", 3, "major", "upper-division"), c("M 340L", "Matrices and Matrix Calculations", 3, "major", { alts: ["M 341"] }), c("GOV 312L", "Issues and Policies in American Government", 3, "core", { core: "070", alts: ["GOV 305C", "GOV 306C"] }), fe(3)],
     [c("C S 331", "Algorithms and Complexity", 3, "major", { alts: ["C S 331H"] }), ph("Upper-division C S", 3, "major", "upper-division"), nst1(), ph("Foreign language and culture", 3, "language", "foreign-language"), fe(2)],
     [ph("Upper-division C S", 3, "major", "upper-division"), ph("Upper-division C S", 3, "major", "upper-division"), nst1(), ph("Foreign language and culture", 3, "language", "foreign-language"), fe(3)],
     [ph("Upper-division C S", 3, "major", "upper-division"), ph("Upper-division C S", 3, "major", "upper-division"), ph("Math or science course", 3, "major", "choice"), fe(3), hum()],
@@ -82,7 +82,7 @@ const me: ProgramPlan = {
   notes: ["E M 319 requires E M 306 and M 408D (or 408M) with a grade of at least C- in each."],
   semesters: [
     [c("CH 301", "Principles of Chemistry I", 3), c("M 408C", "Differential and Integral Calculus", 4, "major", { core: "020", alts: ["M 408K"] }), c("M E 302", "Introduction to Engineering Design and Graphics", 3), rhe(), sig()],
-    [c("M 408D", "Sequences, Series, and Multivariable Calculus", 4, "major", { alts: ["M 408L"] }), c("PHY 303K", "Engineering Physics I", 3), c("PHY 105M", "Laboratory for Physics 303K", 1), sbs(), vapa(), ush()],
+    [c("M 408D", "Sequences, Series, and Multivariable Calculus", 4, "major", { alts: ["M 408L", "M 408M"] }), c("PHY 303K", "Engineering Physics I", 3), c("PHY 105M", "Laboratory for Physics 303K", 1), sbs(), vapa(), ush()],
     [c("E M 306", "Statics", 3), c("M 427J", "Differential Equations with Linear Algebra", 4), c("M E 316T", "Thermodynamics", 3), c("PHY 303L", "Engineering Physics II", 3), c("PHY 105N", "Laboratory for Physics 303L", 1), gov()],
     [c("E M 319", "Mechanics of Solids", 3), c("M 427L", "Advanced Calculus for Applications II", 4), c("M E 318M", "Programming and Engineering Computational Methods", 3), c("M E 314D", "Dynamics", 3), c("E S 333T", "Engineering Communication", 3)],
     [c("M E 330", "Fluid Mechanics", 3), c("M E 130L", "Experimental Fluid Mechanics", 1), c("M E 334", "Materials Engineering", 3), c("M E 134L", "Materials Engineering Laboratory", 1), c("M E 335", "Engineering Statistics", 3), ph("Career Gateway Elective", 3, "major", "choice")],

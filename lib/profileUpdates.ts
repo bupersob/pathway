@@ -87,10 +87,10 @@ export function cleanUpdates(u: ProfileUpdates): ProfileUpdates {
 }
 
 export function matchExam(text: string): string | undefined {
-  const t = text.toLowerCase().replace(/^ap\s+/, "").replace(/[^a-z0-9 :]/g, " ").replace(/\s+/g, " ").trim();
+  const t = text.toLowerCase().trim().replace(/^ap\s+/, "").replace(/&/g, " ").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
   const alias: Record<string, string> = {
     "calc bc": "Calculus BC", "calculus bc": "Calculus BC", bc: "Calculus BC", "calc ab": "Calculus AB", "calculus ab": "Calculus AB", ab: "Calculus AB",
-    "physics c mechanics": "Physics C: Mechanics", "physics c mech": "Physics C: Mechanics", "physics c": "Physics C: Mechanics", "physics c e m": "Physics C: Electricity and Magnetism",
+    "physics c mechanics": "Physics C: Mechanics", "physics c mech": "Physics C: Mechanics", "physics c": "Physics C: Mechanics", "physics c e m": "Physics C: Electricity and Magnetism", "physics c em": "Physics C: Electricity and Magnetism", "e m": "Physics C: Electricity and Magnetism", "physics c mechanics ": "Physics C: Mechanics", "spanish language and culture": "Spanish Language",
     "physics c electricity and magnetism": "Physics C: Electricity and Magnetism", "physics 1": "Physics 1", "physics 2": "Physics 2",
     "lang": "English Language and Composition", "english language": "English Language and Composition", "english lang": "English Language and Composition",
     "lit": "English Literature and Composition", "english literature": "English Literature and Composition", "english lit": "English Literature and Composition",
@@ -103,7 +103,8 @@ export function matchExam(text: string): string | undefined {
     "art history": "Art History", "music theory": "Music Theory", french: "French Language", german: "German Language", latin: "Latin", chinese: "Chinese Language and Culture", japanese: "Japanese Language and Culture", italian: "Italian Language",
   };
   if (alias[t]) return alias[t];
-  return AP_EXAMS.find((e) => e.toLowerCase() === t) ?? AP_EXAMS.find((e) => e.toLowerCase().includes(t) && t.length > 3);
+  const flat = (e: string) => e.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  return AP_EXAMS.find((e) => flat(e) === t) ?? AP_EXAMS.find((e) => flat(e).includes(t) && t.length > 3);
 }
 
 export function mergeProfile(p: Profile, u: ProfileUpdates): Profile {

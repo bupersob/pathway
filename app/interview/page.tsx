@@ -13,7 +13,7 @@ function describe(t: Topic, p: Profile, asked: Set<Topic>): string | undefined {
   switch (t) {
     case "major": return p.majorName;
     case "start": return p.startTerm;
-    case "gpa": return p.gpa != null ? `${p.gpa}${p.gpaScale ? ` on a ${p.gpaScale === 100 ? "100-point" : `${p.gpaScale.toFixed(1)}`} scale` : ""}` : asked.has("gpa") ? "Skipped" : undefined;
+    case "gpa": return p.gpa != null ? `${p.gpaScale === 100 ? p.gpa : p.gpa.toFixed(2)}${p.gpaScale ? ` on a ${p.gpaScale === 100 ? "100-point" : `${p.gpaScale.toFixed(1)}`} scale` : ""}` : asked.has("gpa") ? "Skipped" : undefined;
     case "math": return [p.highestMath, p.mathConfidence && `${p.mathConfidence} confidence`].filter(Boolean).join(", ") || undefined;
     case "ap": return p.apScores.length ? p.apScores.map((s) => `${s.exam} ${s.score}`).join(", ") : asked.has("ap") ? "None" : undefined;
     case "transfer": {
@@ -109,14 +109,20 @@ export default function Interview() {
         const res = await fetch("/api/interview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status, profile, messages, remaining }) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error ?? "The AI advisor is unavailable.");
-        const merged = mergeProfile(profile, data.updates ?? {});
+        let merged = mergeProfile(profile, data.updates ?? {});
+        // Safety net: if the AI extracted nothing for the topic it asked about, try Pathway's own parser.
+        if (current && !direct && !topicDone(current, merged, new Set())) {
+          const local = parseAnswer(current, msg);
+          if (local.understood) merged = mergeProfile(merged, local.updates);
+        }
         const nextT = data.topic as Topic | "done";
         if (current && !direct && (nextT !== current || topicDone(current, merged, askedNow))) askedNow.add(current);
         setAiTopic(nextT);
         // If the AI asks about something the student just answered, add the real next question.
         const realNext = nextTopic(status, merged, askedNow);
         const stale = nextT !== "done" && topicDone(nextT, merged, askedNow) && realNext !== nextT;
-        const reply = stale && realNext ? `${data.reply}\n\n${questionFor(realNext, status, merged)}` : data.reply;
+        const closing = !realNext && nextT === "done" ? "" : "";
+        const reply = stale && realNext && !/\?\s*$/.test(String(data.reply).trim()) ? `${data.reply}\n\n${questionFor(realNext, status, merged)}` : stale && realNext ? `${String(data.reply).replace(/[^.!\n]*\?\s*$/, "").trim()}\n\n${questionFor(realNext, status, merged)}`.trim() : !realNext ? `${data.reply}${closing}\n\nThat's everything I need. Open your plan with the button above; you can change any answer here later.` : data.reply;
         if (stale) setAiTopic(realNext);
         s.set({ profile: merged, asked: Array.from(askedNow), messages: [...messages, { role: "advisor", text: reply }] });
       } catch (e) {
