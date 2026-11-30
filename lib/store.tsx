@@ -220,32 +220,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (raw.at && Date.now() - raw.at < 7 * 86_400_000 && raw.data && typeof raw.data === "object") setPrereqs(raw.data);
     } catch { /* ignore a damaged cache */ }
   }, []);
-  const ensurePrereqs = useCallback((codes: string[]) => {
-    const want = Array.from(new Set(codes.map(norm))).filter((c) => /^[A-Z][A-Z ]{0,4} \d{3}[A-Z]{0,2}$/.test(c) && !inflight.current.has(c));
-    setPrereqs((cur) => {
-      const missing = want.filter((c) => !cur[c] || cur[c].error);
-      if (!missing.length) return cur;
-      missing.forEach((c) => inflight.current.add(c));
-      const loading = Object.fromEntries(missing.map((c) => [c, { text: null, groups: [], other: [], loading: true } as PrereqEntry]));
-      for (let i = 0; i < missing.length; i += 20) {
-        const chunk = missing.slice(i, i + 20);
-        fetch(`/api/prereqs?v=2&codes=${encodeURIComponent(chunk.join(","))}`)
-          .then((r) => r.json())
-          .then((d: Record<string, PrereqEntry>) => setPrereqs((m) => {
-            const next = { ...m };
-            for (const c of chunk) next[c] = d[c] && !("error" in d[c] && d[c].error) ? { ...d[c], loading: false } : { text: null, groups: [], other: [], error: "Could not reach the UT catalog" };
-            try {
-              const keep = Object.fromEntries(Object.entries(next).filter(([, v]) => !v.loading && !v.error));
-              window.localStorage.setItem(PKEY, JSON.stringify({ at: Date.now(), data: keep }));
-            } catch { /* storage full */ }
+  const prereqsRef = useRef(prereqs);
+  prereqsRef.current = prereqs;
+  const queue = useRef<string[]>([]);
+  const workers = useRef(0);
+  const savePrereqs = (next: Record<string, PrereqEntry>) => {
+    try {
+      const keep = Object.fromEntries(Object.entries(next).filter(([, v]) => !v.loading && !v.error));
+      window.localStorage.setItem(PKEY, JSON.stringify({ at: Date.now(), data: keep }));
+    } catch { /* storage full */ }
+  };
+  // One course per request so Vercel's CDN can cache each course for every visitor; a few requests at a time.
+  const pump = useCallback(() => {
+    while (workers.current < 5 && queue.current.length) {
+      const c = queue.current.shift()!;
+      workers.current++;
+      fetch(`/api/prereqs?v=2&codes=${encodeURIComponent(c)}`)
+        .then((r) => r.json())
+        .then((d: Record<string, PrereqEntry>) => {
+          const ok = d[c] && !d[c].error;
+          setPrereqs((m) => {
+            const next = { ...m, [c]: ok ? { ...d[c], loading: false } : { text: null, groups: [], other: [], error: "Could not reach the UT catalog" } };
+            if (ok) savePrereqs(next);
             return next;
-          }))
-          .catch(() => setPrereqs((m) => ({ ...m, ...Object.fromEntries(chunk.map((c) => [c, { text: null, groups: [], other: [], error: "Could not reach the UT catalog" }])) })))
-          .finally(() => chunk.forEach((c) => inflight.current.delete(c)));
-      }
-      return { ...cur, ...loading };
-    });
+          });
+        })
+        .catch(() => setPrereqs((m) => ({ ...m, [c]: { text: null, groups: [], other: [], error: "Could not reach the UT catalog" } })))
+        .finally(() => { inflight.current.delete(c); workers.current--; pump(); });
+    }
   }, []);
+  const ensurePrereqs = useCallback((codes: string[]) => {
+    const cur = prereqsRef.current;
+    const missing = Array.from(new Set(codes.map(norm))).filter((c) => /^[A-Z][A-Z ]{0,4} \d{3}[A-Z]{0,2}$/.test(c) && !inflight.current.has(c) && (!cur[c] || cur[c].error));
+    if (!missing.length) return;
+    missing.forEach((c) => inflight.current.add(c));
+    queue.current.push(...missing);
+    setPrereqs((m) => ({ ...m, ...Object.fromEntries(missing.map((c) => [c, { text: null, groups: [], other: [], loading: true } as PrereqEntry])) }));
+    pump();
+  }, [pump]);
 
   useEffect(() => {
     setSaved(readSaved());
