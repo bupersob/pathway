@@ -63,7 +63,7 @@ type Ctx = Saved & {
 };
 
 export type PrereqEntry = CatalogPrereq & { found?: boolean; error?: string; loading?: boolean };
-const PKEY = "pathway:prereqs:v1";
+const PKEY = "pathway:prereqs:v2";
 
 const StoreCtx = createContext<Ctx | null>(null);
 
@@ -229,7 +229,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const loading = Object.fromEntries(missing.map((c) => [c, { text: null, groups: [], other: [], loading: true } as PrereqEntry]));
       for (let i = 0; i < missing.length; i += 20) {
         const chunk = missing.slice(i, i + 20);
-        fetch(`/api/prereqs?codes=${encodeURIComponent(chunk.join(","))}`)
+        fetch(`/api/prereqs?v=2&codes=${encodeURIComponent(chunk.join(","))}`)
           .then((r) => r.json())
           .then((d: Record<string, PrereqEntry>) => setPrereqs((m) => {
             const next = { ...m };
