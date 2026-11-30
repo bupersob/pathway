@@ -41,7 +41,7 @@ export async function probeModels(only?: string, listOnly = false): Promise<unkn
       const res = await fetch(`${ENDPOINT}/${model}:generateContent`, {
         method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: 'Reply with the JSON {"ok": true}.' }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 256 } }),
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(Number(process.env.PROBE_MS ?? 7000)),
       });
       const text = await res.text();
       let detail = text.slice(0, 160);
