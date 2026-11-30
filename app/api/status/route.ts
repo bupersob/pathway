@@ -18,7 +18,9 @@ const call = async (fn: (r: Request) => Promise<Response>, body: unknown) => {
 /** GET /api/status -> {ai}. GET /api/status?check=1 runs each AI feature once on sample data (cached 10 minutes). */
 export async function GET(req: Request) {
   const check = new URL(req.url).searchParams.get("check");
-  if (check === "models" && aiAvailable()) return Response.json(await probeModels());
+  const model = new URL(req.url).searchParams.get("model") ?? undefined;
+  if (check === "list" && aiAvailable()) return Response.json(await probeModels(undefined, true));
+  if (check === "models" && aiAvailable()) return Response.json(await probeModels(model));
   if (!check || !aiAvailable()) return Response.json({ ai: aiAvailable() });
   if (checked && Date.now() - checked.at < 600_000) return Response.json(checked.value);
   const value = {

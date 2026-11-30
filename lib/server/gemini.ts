@@ -28,10 +28,12 @@ async function discover(key: string): Promise<string[]> {
 }
 
 /** Tries a tiny request on each candidate model, in parallel, for the status check. */
-export async function probeModels(): Promise<unknown> {
+export async function probeModels(only?: string, listOnly = false): Promise<unknown> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return { error: "no key" };
-  const list = await models(key);
+  const all = await models(key);
+  if (listOnly) return { discovered: discovered?.list ?? [], tryOrder: all };
+  const list = only ? [only] : all;
   const discoveredList = discovered?.list ?? [];
   const results = await Promise.all(list.map(async (model) => {
     const t0 = Date.now();
@@ -39,7 +41,7 @@ export async function probeModels(): Promise<unknown> {
       const res = await fetch(`${ENDPOINT}/${model}:generateContent`, {
         method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: 'Reply with the JSON {"ok": true}.' }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 256 } }),
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(12000),
       });
       const text = await res.text();
       let detail = text.slice(0, 160);
