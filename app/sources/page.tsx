@@ -3,6 +3,9 @@ import { PILOT_PLANS } from "@/lib/data/plans";
 import { PROGRAMS } from "@/lib/data/programs";
 import { PREREQS } from "@/lib/data/prereqs";
 
+/** Undergraduate colleges and schools, as listed in the 2026-2028 UT undergraduate catalog. */
+const REVIEW_COLLEGES = ["Architecture", "Business", "Civic Leadership", "Communication", "Education", "Engineering", "Fine Arts", "Geosciences", "Liberal Arts", "Natural Sciences", "Nursing", "Pharmacy", "Public Affairs", "Social Work", "Undergraduate Studies"];
+
 export const metadata = { title: "How Pathway works" };
 
 const L = ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href} target="_blank" rel="noreferrer">{children} <ExternalLink size={12} /></a>;
@@ -18,7 +21,7 @@ export default function Sources() {
         <li><strong>Interview.</strong> Google Gemini reads your answers in plain language and turns them into a structured profile: major, GPA, AP scores, prior courses, work hours, and goals. Pathway checks every field it returns (for example, an AP exam name must match UT&rsquo;s list) before using it.</li>
         <li><strong>Plan questions.</strong> On the plan page you can ask why a term is hard or ask for a change. The AI only sees your plan and Pathway&rsquo;s data. When it proposes moving a course, the rule engine re-checks the whole plan and rejects the move if it breaks a prerequisite.</li>
         <li><strong>Starting plan.</strong> From your answers, Pathway&rsquo;s rule engine builds a complete first plan: credit you already have is applied, early terms are balanced for your workload, and the plan becomes yours to edit.</li>
-        <li><strong>Course suggestions.</strong> For each requirement that still needs a course, the AI picks one from that requirement&rsquo;s real options and explains the fit with your goals. You accept or dismiss each one.</li>
+        <li><strong>AI advisor review.</strong> When you open a plan, the AI reviews all of it. It sums up how the plan fits your background and goals, picks a course for each open requirement from that requirement&rsquo;s real options, proposes schedule changes for overloaded or out-of-order terms, and flags things to check, such as an AP credit decision. Pathway&rsquo;s rule engine tests every proposed move before you can apply it, and you accept or dismiss each suggestion. Inside any course&rsquo;s details you can also ask the AI to pick for that one requirement. If the AI is unavailable, Pathway shows rule-based picks (the option most UT students take) and labels them as not AI.</li>
         <li><strong>Without a key.</strong> If the site has no AI key, the interview switches to guided questions with rule-based answer parsing, and everything else still works.</li>
       </ul>
 
@@ -47,6 +50,15 @@ export default function Sources() {
         <li><L href="https://admissions.utexas.edu/apply/transfer/">UT Office of Admissions, transfer credit resources</L></li>
         <li><L href="https://github.com/DereC4/ut-grade-data">ut-grade-data</L>, a compilation of UT&rsquo;s public grade distribution reports</li>
       </ul>
+
+      <h2>Advisor review</h2>
+      <p className="prose">Pathway&rsquo;s team will include one UT academic advisor from each of the {REVIEW_COLLEGES.length} colleges and schools that offer undergraduate degrees. Each advisor reviews the plans, requirement options, prerequisite checks, and AI advice for their own college&rsquo;s majors, and Pathway marks a major as advisor-reviewed only after that check. No advisor has reviewed Pathway yet, so treat every plan as a draft to bring to your own advisor.</p>
+      <div className="table-wrap" style={{ marginBottom: 24 }}>
+        <table>
+          <thead><tr><th>College or school</th><th>Advisor reviewer</th><th>Status</th></tr></thead>
+          <tbody>{REVIEW_COLLEGES.map((c) => <tr key={c}><td>{c}</td><td className="muted">To be recruited</td><td><span className="tag gray">Not yet reviewed</span></td></tr>)}</tbody>
+        </table>
+      </div>
 
       <h2>Limits</h2>
       <ul className="prose">

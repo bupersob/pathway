@@ -23,6 +23,14 @@ http.createServer((req, res) => {
       if (/robot|club|research|job/i.test(last)) { updates.experience = last.slice(0, 200); updates.goals = "Mock goal"; }
       const next = topics[0] && !last.includes("(The student opened") ? topics[0] : topics[0];
       out = { reply: `(mock AI) Got it. Next: ${next ?? "all done"}.`, topic: next ?? "done", updates };
+    } else if (sys.includes("reviewing a UT Austin student's whole degree plan")) {
+      const slots = [...last.matchAll(/- id=(\S+) \| [^|]+ \| options: ([^\n]*)/g)];
+      out = {
+        summary: "(mock AI) Your plan fits your interest in robotics, but your first fall is heavy.",
+        picks: slots.map((m) => ({ slot: m[1], code: (m[2].split(";")[0] || "").replace(/\s*\(.*$/, "").trim(), reason: "(mock AI) Matches your goals." })).filter((x) => x.code),
+        moves: [{ code: "ECE 319K", term: 1, summer: false, reason: "(mock AI) Start embedded systems early." }, { code: "M 340L", term: 4, summer: false, reason: "(mock AI) Balances your load." }],
+        tips: [{ text: "(mock AI) Claim your Calculus BC credit for M 408C and M 408D." }],
+      };
     } else if (sys.includes("open requirements")) {
       const slots = [...last.matchAll(/- id=(\S+) \| ([^|]+) \| options: ([^\n]*)/g)];
       out = { suggestions: slots.map((m) => ({ id: m[1], code: (m[3].split(";")[0] || "").replace(/\s*\(.*$/, "").trim(), reason: "(mock AI) Fits your stated goals." })).filter((x) => x.code) };

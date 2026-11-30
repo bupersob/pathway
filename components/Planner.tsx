@@ -13,6 +13,7 @@ import { buildPlan, validate } from "@/lib/engine";
 import { CORE_NAMES, coreOf, hoursOf, norm } from "@/lib/core";
 import { PREREQS } from "@/lib/data/prereqs";
 import { prereqShort } from "@/lib/prereqText";
+import { tryMove } from "@/lib/moves";
 import {
   CREDIT_LABEL, audit as runAudit, blankSchedule, optionsFor, scheduleToPlan, seedSchedule, termHours, uid,
   type CatalogCourse, type CreditKind, type Item, type Schedule, type Term,
@@ -127,6 +128,44 @@ function Card({ item, issues, dim, selected, onOpen, onDragStart }: { item: Item
 
 /* ---------------- Drawer ---------------- */
 
+/** "Ask the AI" inside one course's details: picks from this requirement's own options. */
+function AiPick({ item, options, onPick }: { item: Item; options: CatalogCourse[]; onPick: (c: CatalogCourse) => void }) {
+  const s = useStore();
+  const [state, setState] = useState<{ busy?: boolean; code?: string; reason?: string; error?: string }>({});
+  useEffect(() => setState({}), [item.id]);
+  const ask = async () => {
+    setState({ busy: true });
+    const planned = new Set(s.active?.terms.flatMap((t) => t.items.map((i) => i.code).filter(Boolean)) as string[]);
+    const list = options.filter((c) => !planned.has(c.code) && !c.code.includes(" X")).slice(0, 50);
+    const p = s.profile;
+    try {
+      const res = await fetch("/api/suggest", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+        program: s.active?.programName ?? "", planned: Array.from(planned),
+        profile: `Goals: ${p.goals ?? "not given"}. Experience: ${p.experience ?? "not given"}. Math confidence: ${p.mathConfidence ?? "?"}. Status: ${p.status ?? "?"}.`,
+        open: [{ id: item.id, label: item.req ?? item.title, options: list.map((c) => ({ code: c.code, title: c.title })) }],
+      }) });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error ?? "The AI advisor is unavailable.");
+      const hit = d.suggestions?.[0];
+      setState(hit ? { code: hit.code, reason: hit.reason } : { error: "The AI found nothing that fits better than the list below." });
+    } catch (e) { setState({ error: (e as Error).message }); }
+  };
+  const c = state.code ? options.find((o) => o.code === state.code) : undefined;
+  return (
+    <div className="ai-pick" aria-live="polite">
+      {!c && <button className="btn sm" onClick={ask} disabled={state.busy}><Sparkles aria-hidden="true" /> {state.busy ? "Thinking…" : item.code ? "Ask the AI for a better fit" : "Ask the AI to pick"}</button>}
+      {state.error && <p className="tiny" style={{ margin: "6px 0 0" }}>{state.error}</p>}
+      {c && (
+        <div className="sugg">
+          <div className="small"><span className="code">{c.code}</span> {c.title}</div>
+          <div className="small">{state.reason}</div>
+          <div className="btn-row"><button className="btn primary sm" onClick={() => onPick(c)}><Check aria-hidden="true" /> Use it</button><button className="btn ghost sm" onClick={() => setState({})}>Dismiss</button></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PrereqBlock({ code, entry, verified }: { code: string; entry: ReturnType<typeof useStore>["prereqs"][string] | undefined; verified?: string }) {
   const url = `https://catalog.utexas.edu/search/?P=${encodeURIComponent(code.replace(/ (\d)(\d\d[A-Z]{0,2})$/, " X$2"))}`;
   const link = <a href={url} target="_blank" rel="noreferrer">UT catalog <ExternalLink size={12} aria-hidden="true" /></a>;
@@ -195,6 +234,7 @@ function Drawer({ item, term, terms, issues, catalog, onChange, onMove, onRemove
         <div style={{ marginBottom: 12 }}>
           <div className="label" style={{ marginBottom: 4 }}>Options</div>
           <p className="tiny" style={{ margin: "0 0 6px" }}>{opts.hint}</p>
+          {s.ai === true && <AiPick item={item} options={opts.list} onPick={pick} />}
           <div className="opt-list">
             {shown.map((c) => (
               <button key={c.code} className={`opt ${item.code && norm(item.code) === c.code ? "on" : ""}`} onClick={() => pick(c)}>
@@ -539,7 +579,7 @@ export function Planner() {
           {undo && (
             <div className="callout blue small" role="status"><BadgeCheck aria-hidden="true" /><p>{undo.label} <button className="linkish" onClick={() => { s.editActive(() => undo.snapshot); setUndo(undefined); }}>Undo</button></p></div>
           )}
-          <Suggestions sch={sch} onChanged={showChanged} />
+          <AdvisorPanel sch={sch} onChanged={showChanged} />
           <AskPanel sch={sch} onChanged={showChanged} />
           <Requirements onOpen={setOpenId} />
           <RuleCheck errors={errors} warnings={warnings.filter((i) => i.slotId)} others={s.activeIssues.filter((i) => !i.slotId)} onOpen={setOpenId} />
@@ -609,60 +649,182 @@ function RuleCheck({ errors, warnings, others, onOpen }: { errors: Issue[]; warn
   );
 }
 
-type Sugg = { id: string; code: string; reason: string; label: string; title: string };
 type Changed = (ids: string[], label: string, snapshot: Schedule) => void;
-function Suggestions({ sch, onChanged }: { sch: Schedule; onChanged: Changed }) {
+function planContext(sch: Schedule, s: ReturnType<typeof useStore>): string {
+  const program = s.activeProgram.plan;
+  const lines: string[] = [];
+  if (program) { lines.push(`Program: ${sch.programName} (${program.totalHours} hours required).`); program.notes.forEach((n) => lines.push(`Program rule: ${n}`)); }
+  const p = s.profile;
+  lines.push(`Student: ${p.status === "current" ? "current UT student" : "incoming freshman"}; work ${p.workHours ?? "?"} h/week; summers ${p.summers === false ? "no" : "maybe"}; experience: ${p.experience ?? "n/a"}; goals: ${p.goals ?? "n/a"}.`);
+  let n = 0;
+  for (const t of sch.terms) {
+    if (t.kind === "prior") { lines.push(`Credit before UT: ${t.items.map((i) => `${i.code ?? i.title} (${i.credit ? CREDIT_LABEL[i.credit] : ""})`).join("; ") || "none"}`); continue; }
+    if (t.kind !== "summer") n++;
+    if (t.kind === "summer" && !t.items.length) continue;
+    lines.push(`${t.kind === "summer" ? `Summer after term ${n}` : `Term ${n}`} (${t.label}, ${termHours(t)} h): ${t.items.map((i) => `${i.code ? `${i.code} ${i.title}` : `[choose a course] ${i.title}`} [${i.hours}h${i.status !== "planned" ? `, ${i.status}` : ""}]`).join("; ")}`);
+  }
+  const pre = sch.terms.flatMap((t) => t.items).map((i) => (i.code ? [i.code, prereqShort(s.prereqs[norm(i.code)])] as const : undefined)).filter((x) => x?.[1]);
+  if (pre.length) lines.push(`Prerequisites from the UT catalog: ${pre.map((x) => `${x![0]} needs ${x![1]}`).join("; ")}.`);
+  lines.push(`Rule check: ${s.activeIssues.map((i) => `${i.level}: ${i.message}`).join(" | ") || "no problems"}.`);
+  const g = sch.terms.flatMap((t) => t.items).map((i) => (i.code ? [i.code, s.grades?.courses[norm(i.code)]] as const : undefined)).filter((x) => x?.[1] && (x[1].gpa < 3 || x[1].df >= 0.08));
+  if (g.length) lines.push(`Grade data (Fall 2023-Fall 2025): ${g.map((x) => `${x![0]} avg ${x![1]!.gpa}, ${Math.round(x![1]!.df * 100)}% D/F`).join("; ")}.`);
+  return lines.join("\n");
+}
+
+type Pick = { slot: string; code: string; reason: string; label: string; title: string; term: string };
+type Review = { summary: string; picks: Pick[]; moves: { code: string; term: number; summer: boolean; reason: string }[]; tips: { text: string }[]; source: "ai" | "rules"; print: string; at: number };
+
+const fingerprint = (sch: Schedule) => sch.terms.map((t) => `${t.id}:${t.items.map((i) => i.code ?? i.title).join(",")}`).join("|");
+
+/** Pathway's main AI feature: one review of the whole plan with course picks, schedule fixes, and notes. */
+function AdvisorPanel({ sch, onChanged }: { sch: Schedule; onChanged: Changed }) {
   const s = useStore();
+  const program = s.activeProgram.plan;
+  const key = `pathway:review:${sch.id}`;
+  const [review, setReview] = useState<Review>();
   const [busy, setBusy] = useState(false);
-  const [list, setList] = useState<Sugg[]>();
   const [err, setErr] = useState<string>();
-  const openSlots = sch.terms.flatMap((t) => t.kind === "prior" ? [] : t.items.filter((i) => !i.code).map((i) => ({ i, t })));
+  const [done, setDone] = useState<string[]>([]);
+  const auto = useRef(false);
+  useEffect(() => {
+    setErr(undefined); setDone([]); auto.current = false;
+    try { const r = JSON.parse(window.localStorage.getItem(key) ?? "null") as Review | null; setReview(r && r.picks ? r : undefined); } catch { setReview(undefined); }
+  }, [key]);
+  const save = (r: Review | undefined) => { setReview(r); try { if (r) window.localStorage.setItem(key, JSON.stringify(r)); else window.localStorage.removeItem(key); } catch { /* full */ } };
+
+  const planned = useMemo(() => new Set(sch.terms.flatMap((t) => t.items.map((i) => i.code).filter(Boolean)) as string[]), [sch]);
+  const openSlots = useMemo(() => sch.terms.flatMap((t) => (t.kind === "prior" ? [] : t.items.filter((i) => !i.code).map((i) => ({ i, t })))), [sch]);
+  const ready = useMemo(() => Object.fromEntries(Object.entries(s.prereqs).filter(([, v]) => !v.loading && !v.error)), [s.prereqs]);
+  const semCount = sch.terms.filter((t) => t.kind === "fall" || t.kind === "spring").length;
+
+  const rulePicks = (): Pick[] => {
+    const used = new Set(planned);
+    return openSlots.flatMap(({ i, t }) => {
+      const best = optionsFor(i, s.catalog).list.filter((c) => !used.has(c.code) && !c.code.includes(" X") && s.grades?.courses[c.code]).sort((x, y) => (s.grades!.courses[y.code].n - s.grades!.courses[x.code].n))[0];
+      if (!best) return [];
+      used.add(best.code);
+      return [{ slot: i.id, code: best.code, title: best.title, label: i.title, term: t.label, reason: `The most-taken option for this requirement: ${s.grades!.courses[best.code].n.toLocaleString()} grades from Fall 2023 to Fall 2025.` }];
+    }).slice(0, 8);
+  };
+
   const run = async () => {
-    setBusy(true); setErr(undefined);
-    const planned = new Set(sch.terms.flatMap((t) => t.items.map((i) => i.code).filter(Boolean)) as string[]);
-    const open = openSlots.slice(0, 12).map(({ i }) => ({ id: i.id, label: i.title, options: optionsFor(i, s.catalog).list.filter((c) => !planned.has(c.code)).slice(0, 50).map((c) => ({ code: c.code, title: c.title })) })).filter((o) => o.options.length);
-    if (!open.length) { setList([]); setBusy(false); return; }
+    if (!program) return;
+    setBusy(true); setErr(undefined); setDone([]);
+    const open = openSlots.slice(0, 12).map(({ i, t }) => ({
+      id: i.id, label: i.title, term: t.label,
+      options: optionsFor(i, s.catalog).list.filter((c) => !planned.has(c.code) && !c.code.includes(" X")).slice(0, 40).map((c) => ({ code: c.code, title: c.title, needs: prereqShort(s.prereqs[c.code]) ?? undefined })),
+    })).filter((o) => o.options.length);
+    const print = fingerprint(sch);
+    if (s.ai === false) { save({ summary: "", picks: rulePicks(), moves: [], tips: [], source: "rules", print, at: Date.now() }); setBusy(false); return; }
     try {
-      const prof = s.profile;
-      const res = await fetch("/api/suggest", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
-        program: sch.programName,
-        profile: `Goals: ${prof.goals ?? "not given"}. Experience: ${prof.experience ?? "not given"}. Math confidence: ${prof.mathConfidence ?? "?"}. Status: ${prof.status ?? "?"}.`,
-        planned: Array.from(planned), open,
-      }) });
+      const res = await fetch("/api/review", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ context: planContext(sch, s), open, terms: semCount }) });
       const d = await res.json();
-      if (!res.ok) throw new Error(d.error ?? "AI unavailable");
-      setList((d.suggestions as { id: string; code: string; reason: string }[]).map((x) => {
-        const slot = openSlots.find((o) => o.i.id === x.id);
-        return { ...x, label: slot?.i.title ?? "", title: s.catalog.find((c) => c.code === x.code)?.title ?? "" };
-      }));
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+      if (!res.ok) throw new Error(d.error ?? "The AI advisor is unavailable.");
+      const picks: Pick[] = (d.picks as { slot: string; code: string; reason: string }[]).map((x) => {
+        const slot = openSlots.find((o) => o.i.id === x.slot);
+        return { ...x, label: slot?.i.title ?? "", term: slot?.t.label ?? "", title: s.catalog.find((c) => c.code === x.code)?.title ?? "" };
+      });
+      save({ summary: d.summary, picks, moves: d.moves, tips: d.tips, source: "ai", print, at: Date.now() });
+    } catch (e) {
+      setErr(`${(e as Error).message} Showing Pathway's rule-based picks instead.`);
+      save({ summary: "", picks: rulePicks(), moves: [], tips: [], source: "rules", print, at: Date.now() });
+    } finally { setBusy(false); }
   };
-  const accept = (x: Sugg) => {
+
+  // Review a plan automatically the first time it is opened, once prerequisites have had a moment to load.
+  const runRef = useRef(run);
+  runRef.current = run;
+  const hasReview = Boolean(review);
+  useEffect(() => {
+    if (hasReview || auto.current || s.ai !== true || !program) return;
+    const t = setTimeout(() => { if (!auto.current) { auto.current = true; runRef.current(); } }, 2500);
+    return () => clearTimeout(t);
+  }, [hasReview, s.ai, program, key]);
+
+  const usePick = (x: Pick) => {
     const snapshot = sch;
-    s.editActive((sc) => ({ ...sc, terms: sc.terms.map((t) => ({ ...t, items: t.items.map((i) => (i.id === x.id ? { ...i, code: x.code, title: x.title, req: i.title, hours: x.code.includes(" X") ? i.hours : hoursOf(x.code), core: i.core ?? coreOf(x.code) } : i)) })) }));
-    setList((l) => l?.filter((y) => y.id !== x.id));
-    onChanged([x.id], `Added ${x.code} for "${x.label}".`, snapshot);
+    if (!sch.terms.some((t) => t.items.some((i) => i.id === x.slot && !i.code))) { setDone((d) => [...d, `pick:${x.slot}`]); return; }
+    s.editActive((sc) => ({ ...sc, terms: sc.terms.map((t) => ({ ...t, items: t.items.map((i) => (i.id === x.slot ? { ...i, code: x.code, title: x.title, req: i.title, hours: hoursOf(x.code), core: i.core ?? coreOf(x.code) } : i)) })) }));
+    setDone((d) => [...d, `pick:${x.slot}`]);
+    onChanged([x.slot], `Added ${x.code} for "${x.label}".`, snapshot);
   };
+  const useAllPicks = (list: Pick[]) => {
+    const snapshot = sch;
+    const map = new Map(list.map((x) => [x.slot, x]));
+    s.editActive((sc) => ({ ...sc, terms: sc.terms.map((t) => ({ ...t, items: t.items.map((i) => { const x = map.get(i.id); return x && !i.code ? { ...i, code: x.code, title: x.title, req: i.title, hours: hoursOf(x.code), core: i.core ?? coreOf(x.code) } : i; }) })) }));
+    setDone((d) => [...d, ...list.map((x) => `pick:${x.slot}`)]);
+    onChanged(list.map((x) => x.slot), `Added ${list.length} AI-picked course${list.length === 1 ? "" : "s"}.`, snapshot);
+  };
+  const checks = useMemo(() => (review && program ? review.moves.map((m) => tryMove(sch, m, program, ready, s.profile.summers !== false)) : []), [review, sch, program, ready, s.profile.summers]);
+  const applyMove = (k: number) => {
+    if (!review || !program) return;
+    const r = tryMove(sch, review.moves[k], program, ready, s.profile.summers !== false);
+    if (!r.ok || !r.next) return;
+    s.editActive(() => r.next!);
+    setDone((d) => [...d, `move:${k}`]);
+    onChanged(r.itemId ? [r.itemId] : [], `Moved ${review.moves[k].code} to ${r.dest}.`, sch);
+  };
+
+  const picks = review?.picks.filter((x) => !done.includes(`pick:${x.slot}`) && openSlots.some((o) => o.i.id === x.slot)) ?? [];
+  const moves = review?.moves.map((m, k) => ({ m, k, c: checks[k] })).filter((x) => !done.includes(`move:${x.k}`) && x.c && !/already in/.test(x.c.text)) ?? [];
+  const stale = review && review.print !== fingerprint(sch) && done.length === 0;
+  const isAi = review?.source === "ai";
+
   return (
-    <section className="panel" aria-label="AI course suggestions">
-      <h2><Sparkles aria-hidden="true" /> AI suggestions</h2>
-      {s.ai === false ? <p className="small muted">Course suggestions need the Gemini key, which is not set on this copy of the site. You can still open any &ldquo;Choose a course&rdquo; card to see its options.</p> : (
-        <>
-          <p className="small muted" style={{ marginBottom: 8 }}>{openSlots.length ? `${openSlots.length} requirement${openSlots.length === 1 ? "" : "s"} still need a course. The AI picks from each requirement's real options using your goals; you decide.` : "Every requirement on this plan has a course."}</p>
-          {openSlots.length > 0 && <button className="btn sm" onClick={run} disabled={busy}><Sparkles aria-hidden="true" /> {busy ? "Thinking…" : list ? "Suggest again" : "Suggest courses"}</button>}
-          {err && <div className="callout warn small" style={{ marginTop: 8 }}><p>{err}</p></div>}
-          {list && list.length === 0 && !busy && <p className="small muted" style={{ marginTop: 8 }}>No suggestions right now.</p>}
-          <div style={{ display: "grid", gap: 8, marginTop: 8 }} aria-live="polite">
-            {list?.map((x) => (
-              <div key={x.id} className="sugg">
-                <div className="small"><span className="code">{x.code}</span> {x.title}<div className="tiny">for {x.label}</div></div>
-                <div className="small">{x.reason}</div>
-                <div className="btn-row"><button className="btn primary sm" onClick={() => accept(x)}><Check aria-hidden="true" /> Use it</button><button className="btn ghost sm" onClick={() => setList((l) => l?.filter((y) => y.id !== x.id))}>Dismiss</button></div>
+    <section className="panel advisor" aria-label="AI advisor">
+      <h2><Sparkles aria-hidden="true" /> AI advisor</h2>
+      {s.ai === false && <p className="small muted">The AI is off on this copy of the site because no Gemini key is set, so the picks below come from Pathway&rsquo;s rules instead.</p>}
+      {!review && !busy && <p className="small muted">The AI reviews your whole plan: it picks courses for open requirements, proposes fixes for crowded or out-of-order terms, and flags what to check. Pathway&rsquo;s rules test every change before you accept it.</p>}
+      {busy && <div className="small muted" aria-live="polite"><div className="typing" aria-label="Reviewing"><span /><span /><span /></div> Reviewing your plan…</div>}
+      {err && <div className="callout warn small" style={{ marginTop: 8 }}><p>{err}</p></div>}
+      {review && !busy && (
+        <div aria-live="polite">
+          {isAi && review.summary && <p className="small advisor-summary">{review.summary}</p>}
+          {stale && <p className="tiny" style={{ margin: "4px 0 8px" }}>Your plan changed since this review. <button className="linkish" onClick={run}>Review again</button></p>}
+          {picks.length > 0 && (
+            <>
+              <div className="label" style={{ marginTop: 10 }}>{isAi ? "Course picks" : "Rule-based picks (not AI)"}</div>
+              <div className="sugg-list">
+                {picks.map((x) => (
+                  <div key={x.slot} className="sugg">
+                    <div className="small"><span className="code">{x.code}</span> {x.title}<div className="tiny">for {x.label} &middot; {x.term}</div></div>
+                    <div className="small">{x.reason}</div>
+                    {prereqShort(s.prereqs[x.code]) && <div className="tiny">Needs {prereqShort(s.prereqs[x.code])}</div>}
+                    <div className="btn-row"><button className="btn primary sm" onClick={() => usePick(x)}><Check aria-hidden="true" /> Use it</button><button className="btn ghost sm" onClick={() => setDone((d) => [...d, `pick:${x.slot}`])}>Dismiss</button></div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </>
+              {picks.length > 1 && <button className="btn sm" style={{ marginTop: 8 }} onClick={() => useAllPicks(picks)}><Check aria-hidden="true" /> Use all {picks.length} picks</button>}
+            </>
+          )}
+          {moves.length > 0 && (
+            <>
+              <div className="label" style={{ marginTop: 12 }}>Schedule changes</div>
+              <div className="sugg-list">
+                {moves.map(({ m, k, c }) => (
+                  <div key={k} className="sugg">
+                    <div className="small"><strong>{c.ok ? c.text : `Move ${m.code}`}</strong></div>
+                    <div className="small">{m.reason}</div>
+                    <div className={`move-result ${c.ok ? "ok" : "rejected"}`}>{c.ok ? <BadgeCheck aria-hidden="true" /> : <AlertCircle aria-hidden="true" />}<span>{c.ok ? "Pathway's rules found no new problems." : c.text}</span></div>
+                    <div className="btn-row">{c.ok && <button className="btn primary sm" onClick={() => applyMove(k)}><Check aria-hidden="true" /> Apply</button>}<button className="btn ghost sm" onClick={() => setDone((d) => [...d, `move:${k}`])}>Dismiss</button></div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {isAi && review.tips.length > 0 && (
+            <>
+              <div className="label" style={{ marginTop: 12 }}>Worth checking</div>
+              <ul className="issue-list">{review.tips.map((t, k) => <li key={k} className="info"><Info aria-hidden="true" /><span>{t.text}</span></li>)}</ul>
+            </>
+          )}
+          {picks.length === 0 && moves.length === 0 && !(isAi && review.tips.length) && <p className="small muted">{openSlots.length ? "No open suggestions. Review again for new ones." : "Every requirement has a course and the AI has no changes to suggest."}</p>}
+        </div>
       )}
+      <div className="btn-row" style={{ marginTop: 10 }}>
+        <button className="btn sm" onClick={run} disabled={busy || !program}><Sparkles aria-hidden="true" /> {busy ? "Reviewing…" : review ? "Review again" : s.ai === false ? "Suggest courses" : "Review my plan"}</button>
+      </div>
+      {isAi && <p className="tiny" style={{ marginTop: 8 }}>AI suggestions from Google Gemini. Confirm your final plan with your academic advisor and UT&rsquo;s degree audit (IDA).</p>}
     </section>
   );
 }
@@ -676,25 +838,7 @@ function AskPanel({ sch, onChanged }: { sch: Schedule; onChanged: Changed }) {
   const program = s.activeProgram.plan;
   const semTerms = sch.terms.filter((t) => t.kind === "fall" || t.kind === "spring");
 
-  const context = () => {
-    const lines: string[] = [];
-    if (program) { lines.push(`Program: ${sch.programName} (${program.totalHours} hours required).`); program.notes.forEach((n) => lines.push(`Program rule: ${n}`)); }
-    const p = s.profile;
-    lines.push(`Student: ${p.status === "current" ? "current UT student" : "incoming freshman"}; work ${p.workHours ?? "?"} h/week; summers ${p.summers === false ? "no" : "maybe"}; experience: ${p.experience ?? "n/a"}; goals: ${p.goals ?? "n/a"}.`);
-    let n = 0;
-    for (const t of sch.terms) {
-      if (t.kind === "prior") { lines.push(`Credit before UT: ${t.items.map((i) => `${i.code ?? i.title} (${i.credit ? CREDIT_LABEL[i.credit] : ""})`).join("; ") || "none"}`); continue; }
-      if (t.kind !== "summer") n++;
-      if (t.kind === "summer" && !t.items.length) continue;
-      lines.push(`${t.kind === "summer" ? `Summer after term ${n}` : `Term ${n}`} (${t.label}, ${termHours(t)} h): ${t.items.map((i) => `${i.code ? `${i.code} ${i.title}` : `[choose a course] ${i.title}`} [${i.hours}h${i.status !== "planned" ? `, ${i.status}` : ""}]`).join("; ")}`);
-    }
-    const pre = sch.terms.flatMap((t) => t.items).map((i) => (i.code ? [i.code, prereqShort(s.prereqs[norm(i.code)])] as const : undefined)).filter((x) => x?.[1]);
-    if (pre.length) lines.push(`Prerequisites from the UT catalog: ${pre.map((x) => `${x![0]} needs ${x![1]}`).join("; ")}.`);
-    lines.push(`Rule check: ${s.activeIssues.map((i) => `${i.level}: ${i.message}`).join(" | ") || "no problems"}.`);
-    const g = sch.terms.flatMap((t) => t.items).map((i) => (i.code ? [i.code, s.grades?.courses[norm(i.code)]] as const : undefined)).filter((x) => x?.[1] && (x[1].gpa < 3 || x[1].df >= 0.08));
-    if (g.length) lines.push(`Grade data (Fall 2023-Fall 2025): ${g.map((x) => `${x![0]} avg ${x![1]!.gpa}, ${Math.round(x![1]!.df * 100)}% D/F`).join("; ")}.`);
-    return lines.join("\n");
-  };
+  const context = () => planContext(sch, s);
 
   const ask = async (question: string) => {
     const qq = question.trim();
@@ -709,25 +853,11 @@ function AskPanel({ sch, onChanged }: { sch: Schedule; onChanged: Changed }) {
       entry.a = data.answer;
       const results: { text: string; ok: boolean }[] = [];
       let cur = sch;
+      const ready = Object.fromEntries(Object.entries(s.prereqs).filter(([, v]) => !v.loading && !v.error));
       for (const m of (data.moves ?? []) as { code: string; term: number; summer: boolean }[]) {
-        const all = cur.terms.filter((t) => t.kind !== "prior").flatMap((t) => t.items.map((i) => ({ i, t })));
-        const hit = all.find(({ i }) => i.code && [i.code, ...(i.alts ?? [])].map(norm).includes(norm(m.code))) ?? all.find(({ i }) => i.title.toLowerCase() === String(m.code).toLowerCase());
-        const base = semTerms[Math.round(Number(m.term)) - 1];
-        if (!hit || !base) { results.push({ text: `Skipped "${m.code}": not on your plan or no such term.`, ok: false }); continue; }
-        let dest: Term | undefined = base;
-        if (m.summer) {
-          if (s.profile.summers === false) { results.push({ text: `Skipped moving ${hit.i.code ?? hit.i.title} to a summer: you said you don't plan to take summer classes.`, ok: false }); continue; }
-          const idx = cur.terms.findIndex((t) => t.id === base.id);
-          dest = cur.terms.slice(idx).find((t) => t.kind === "summer");
-        }
-        if (!dest) { results.push({ text: `Skipped "${m.code}": there is no summer after that term.`, ok: false }); continue; }
-        if (dest.id === hit.t.id) { results.push({ text: `${hit.i.code ?? hit.i.title} is already in ${dest.label}.`, ok: false }); continue; }
-        const trial: Schedule = { ...cur, terms: cur.terms.map((t) => ({ ...t, items: t.id === dest!.id ? [...t.items, hit.i] : t.items.filter((x) => x.id !== hit.i.id) })) };
-        const ready = Object.fromEntries(Object.entries(s.prereqs).filter(([, v]) => !v.loading && !v.error));
-        const before = validate(scheduleToPlan(cur), program, ready).filter((x) => x.level === "error").length;
-        const afterIssues = validate(scheduleToPlan(trial), program, ready).filter((x) => x.level === "error");
-        if (afterIssues.length > before) results.push({ text: `Rejected moving ${hit.i.code ?? hit.i.title} to ${dest.label}: ${afterIssues.at(-1)!.message}`, ok: false });
-        else { cur = trial; results.push({ text: `Moved ${hit.i.code ?? hit.i.title} to ${dest.label}. Pathway's rules found no new problems.`, ok: true }); }
+        const r = tryMove(cur, m, program, ready, s.profile.summers !== false);
+        if (r.ok && r.next) { cur = r.next; results.push({ text: `Moved ${r.text.replace(/^Move /, "").replace(/\.$/, "")}. Pathway's rules found no new problems.`, ok: true }); }
+        else results.push({ text: r.text, ok: false });
       }
       if (results.some((r) => r.ok)) {
         const moved = cur.terms.flatMap((t) => t.items).filter((i) => !sch.terms.find((t) => t.items.some((x) => x.id === i.id) && cur.terms.find((ct) => ct.id === t.id)?.items.some((y) => y.id === i.id))).map((i) => i.id);

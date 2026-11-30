@@ -73,7 +73,7 @@ export default function Home() {
       <div className="facts">
         <p><strong>A starting plan, then it&rsquo;s yours</strong>The AI builds a full plan from your answers. Drag courses, add any of 2,500 UT courses, choose between options for each requirement, and keep several versions to compare branches.</p>
         <p><strong>Counts everything you bring</strong>AP, IB, dual credit, other colleges, and math beyond calculus all fill requirements. Pathway tells you which AP credit is worth the $10-per-hour claim fee.</p>
-        <p><strong>AI suggestions you can check</strong>The AI suggests courses for open requirements from each requirement&rsquo;s real options, and every change it proposes is checked against verified prerequisites first.</p>
+        <p><strong>An AI advisor you can check</strong>The AI reviews your whole plan: it picks courses for open requirements from each requirement&rsquo;s real options, proposes fixes for crowded terms, and flags what to check. Every change it proposes is tested against UT catalog prerequisites first.</p>
       </div>
 
       <hr className="divider" />

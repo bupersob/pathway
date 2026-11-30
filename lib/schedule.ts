@@ -170,10 +170,10 @@ export function optionsFor(item: Item | Slot, catalog: CatalogCourse[]): { hint:
     return { hint: "Lower-division language courses. Placement and AP scores decide where you start.", list: catalog.filter((c) => isLanguage(c.code) && !upperDivision(c.code)) };
   }
   if (/component: math|advanced math/i.test(label)) {
-    return { hint: "Advanced math options. Your technical area decides which one counts; check the ECE technical component packet.", list: catalog.filter((c) => (c.code.startsWith("M ") && upperDivision(c.code)) || c.code === "M 427L") };
+    return { hint: "Advanced math options. Your technical area decides which one counts; check the ECE technical component packet.", list: catalog.filter((c) => (c.code.startsWith("M ") && upperDivision(c.code) && hoursOf(c.code) >= 3) || c.code === "M 427L") };
   }
   if (/advanced technical|technical component|senior design/i.test(label)) {
-    return { hint: "Upper-division ECE courses. Your technical area decides which ones count; check the ECE technical component packet.", list: catalog.filter((c) => c.code.startsWith("ECE ") && upperDivision(c.code)) };
+    return { hint: "Upper-division ECE courses. Your technical area decides which ones count; check the ECE technical component packet.", list: catalog.filter((c) => c.code.startsWith("ECE ") && upperDivision(c.code) && hoursOf(c.code) >= 3) };
   }
   if (/career gateway/i.test(label)) return { hint: "Upper-division engineering courses. M E keeps the approved list.", list: catalog.filter((c) => /^(M E|E M|ECE|ASE|BME) /.test(c.code) && upperDivision(c.code)) };
   if (/math or (natural )?science|basic science/i.test(label)) return { hint: "Math and science courses.", list: catalog.filter((c) => /^(M|PHY|CH|BIO|SDS|GEO|AST) /.test(c.code)) };
