@@ -63,6 +63,8 @@ export type CreditSource = "ap" | "transfer" | "completed";
 
 export type PlacedSlot = Slot & {
   status: "planned" | "credited" | "summer";
+  /** Already taken (marked by the student), so prerequisites no longer matter. */
+  done?: boolean;
   creditSource?: CreditSource;
   /** The specific course that earned the credit (for placeholders filled by AP or transfer). */
   creditCode?: string;

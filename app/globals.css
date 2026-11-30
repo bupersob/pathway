@@ -444,3 +444,7 @@ th button svg { width: 13px; height: 13px; }
   .addbtn { display: none !important; }
   .summary dd { font-size: 15px; }
 }
+
+.pcard-pre { color: var(--ink-3); display: block; }
+.opt-pre { display: block; color: var(--ink-3); }
+.prereq-block p { line-height: 1.5; }

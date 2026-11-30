@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ChatMessage, Issue, Plan, Profile, ProgramPlan, Status } from "./types";
 import { pilotFor } from "./data/plans";
 import { apDecisions, apSummary, type ApDecision } from "./ap";
@@ -11,6 +11,7 @@ import { coreOf, hoursOf, isLanguage, norm } from "./core";
 import { audit, scheduleToPlan, seedSchedule, uid, type CatalogCourse, type Item, type Schedule } from "./schedule";
 import { PILOT_PLANS } from "./data/plans";
 import { PROGRAMS } from "./data/programs";
+import type { CatalogPrereq } from "./prereqParse";
 
 type Saved = {
   status?: Status;
@@ -48,6 +49,8 @@ type Ctx = Saved & {
   activeIssues: Issue[];
   activeAudit?: ReturnType<typeof audit>;
   catalog: CatalogCourse[];
+  prereqs: Record<string, PrereqEntry>;
+  ensurePrereqs: (codes: string[]) => void;
   programFor: (slug: string) => ProgramState;
   ensureProgram: (slug: string) => void;
   editActive: (fn: (s: Schedule) => Schedule) => void;
@@ -58,6 +61,9 @@ type Ctx = Saved & {
   reset: () => void;
   loadExample: (which: "freshman" | "current") => void;
 };
+
+export type PrereqEntry = CatalogPrereq & { found?: boolean; error?: string; loading?: boolean };
+const PKEY = "pathway:prereqs:v1";
 
 const StoreCtx = createContext<Ctx | null>(null);
 
@@ -206,6 +212,40 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [ai, setAi] = useState<boolean>();
   const [grades, setGrades] = useState<GradeData>();
   const [remote, setRemote] = useState<Record<string, ProgramState>>({});
+  const [prereqs, setPrereqs] = useState<Record<string, PrereqEntry>>({});
+  const inflight = useRef(new Set<string>());
+  useEffect(() => {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(PKEY) ?? "{}") as { at?: number; data?: Record<string, PrereqEntry> };
+      if (raw.at && Date.now() - raw.at < 7 * 86_400_000 && raw.data && typeof raw.data === "object") setPrereqs(raw.data);
+    } catch { /* ignore a damaged cache */ }
+  }, []);
+  const ensurePrereqs = useCallback((codes: string[]) => {
+    const want = Array.from(new Set(codes.map(norm))).filter((c) => /^[A-Z][A-Z ]{0,4} \d{3}[A-Z]{0,2}$/.test(c) && !inflight.current.has(c));
+    setPrereqs((cur) => {
+      const missing = want.filter((c) => !cur[c] || cur[c].error);
+      if (!missing.length) return cur;
+      missing.forEach((c) => inflight.current.add(c));
+      const loading = Object.fromEntries(missing.map((c) => [c, { text: null, groups: [], other: [], loading: true } as PrereqEntry]));
+      for (let i = 0; i < missing.length; i += 20) {
+        const chunk = missing.slice(i, i + 20);
+        fetch(`/api/prereqs?codes=${encodeURIComponent(chunk.join(","))}`)
+          .then((r) => r.json())
+          .then((d: Record<string, PrereqEntry>) => setPrereqs((m) => {
+            const next = { ...m };
+            for (const c of chunk) next[c] = d[c] && !("error" in d[c] && d[c].error) ? { ...d[c], loading: false } : { text: null, groups: [], other: [], error: "Could not reach the UT catalog" };
+            try {
+              const keep = Object.fromEntries(Object.entries(next).filter(([, v]) => !v.loading && !v.error));
+              window.localStorage.setItem(PKEY, JSON.stringify({ at: Date.now(), data: keep }));
+            } catch { /* storage full */ }
+            return next;
+          }))
+          .catch(() => setPrereqs((m) => ({ ...m, ...Object.fromEntries(chunk.map((c) => [c, { text: null, groups: [], other: [], error: "Could not reach the UT catalog" }])) })))
+          .finally(() => chunk.forEach((c) => inflight.current.delete(c)));
+      }
+      return { ...cur, ...loading };
+    });
+  }, []);
 
   useEffect(() => {
     setSaved(readSaved());
@@ -282,10 +322,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
   }, [grades]);
 
+  useEffect(() => {
+    if (!active) return;
+    ensurePrereqs(active.terms.flatMap((t) => t.items.map((i) => i.code).filter(Boolean)) as string[]);
+  }, [active, ensurePrereqs]);
   const activeDerived = useMemo(() => {
     if (!active || !activeProgram.plan) return { activeIssues: [] as Issue[], activeAudit: undefined };
-    return { activeIssues: validate(scheduleToPlan(active), activeProgram.plan), activeAudit: audit(active, activeProgram.plan) };
-  }, [active, activeProgram.plan]);
+    const ready = Object.fromEntries(Object.entries(prereqs).filter(([, v]) => !v.loading && !v.error));
+    return { activeIssues: validate(scheduleToPlan(active), activeProgram.plan, ready), activeAudit: audit(active, activeProgram.plan) };
+  }, [active, activeProgram.plan, prereqs]);
 
   const editActive = useCallback((fn: (s: Schedule) => Schedule) => {
     setSaved((prev) => {
@@ -353,7 +398,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, [programFor]);
 
-  const value: Ctx = { ...saved, profile, hydrated, ai, grades, program, ...derived, active, activeProgram, ...activeDerived, catalog, programFor, ensureProgram, editActive, seedFromAnswers, setApChoice, set, update, reset, loadExample };
+  const value: Ctx = { ...saved, profile, hydrated, ai, grades, program, ...derived, active, activeProgram, ...activeDerived, catalog, prereqs, ensurePrereqs, programFor, ensureProgram, editActive, seedFromAnswers, setApChoice, set, update, reset, loadExample };
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }
 

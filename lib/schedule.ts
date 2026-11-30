@@ -99,7 +99,7 @@ export function scheduleToPlan(s: Schedule): Plan {
   const summers: PlacedSlot[][] = [];
   const labels: string[] = [];
   const toSlot = (i: Item, status: PlacedSlot["status"]): PlacedSlot => ({
-    id: i.id, code: i.code, alts: i.alts, label: i.title, hours: i.hours, category: i.category, core: i.core, fill: i.fill, status,
+    id: i.id, code: i.code, alts: i.alts, label: i.title, hours: i.hours, category: i.category, core: i.core, fill: i.fill, status, done: i.status === "taken",
   });
   for (const t of s.terms) {
     if (t.kind === "prior") { t.items.forEach((i) => credited.push(toSlot(i, "credited"))); continue; }

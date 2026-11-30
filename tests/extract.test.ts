@@ -1,0 +1,3 @@
+import { extractPrereqText } from "../lib/server/prereq";
+const html = `<html><body><div class="searchresult search-courseresult"><h2>M X27J</h2><div class="courseblock"><p class="courseblocktitle"><strong>M&nbsp;427J Differential Equations with Linear Algebra 4 Hours</strong></p><p class="courseblockdesc">Topics include linear algebra. Three lecture hours a week for one semester. Only one of the following may be counted: Mathematics 427J, 427K. Pre/Corequisites: Mathematics 408D, 408L, or 408S with a grade of at least C-. Offered on the letter-grade basis only.</p></div></div></body></html>`;
+console.log(extractPrereqText(html, "M 427J"));

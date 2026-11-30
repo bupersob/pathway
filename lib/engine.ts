@@ -264,7 +264,9 @@ function positionOfCode(plan: Plan, code: string): number | "credited" | undefin
   return undefined;
 }
 
-export function validate(plan: Plan, program: ProgramPlan): Issue[] {
+export type CatalogPrereqs = Record<string, { groups: { any: string[]; same: boolean }[]; text: string | null }>;
+
+export function validate(plan: Plan, program: ProgramPlan, catalog: CatalogPrereqs = {}): Issue[] {
   const issues: Issue[] = [];
   const name = (i: number) => plan.labels?.[i] ?? `Term ${i + 1}`;
   const everything = [...plan.semesters.flat(), ...plan.summers.flat()];
@@ -278,6 +280,22 @@ export function validate(plan: Plan, program: ProgramPlan): Issue[] {
         if (pos.length === 0) continue; // prerequisite not part of this degree plan
         const ok = pos.some((x) => x === "credited" || (x as number) < here);
         if (!ok) issues.push({ level: "error", slotId: slot.id, message: `${slot.code} needs ${group.join(" or ")}${p.grade ? ` (grade of ${p.grade} or better)` : ""} in an earlier term.` });
+      }
+    }
+    // Prerequisites read from the UT catalog for this course (skipped when a hand-verified rule already covers it).
+    const own = slot.code ? norm(slot.code) : undefined;
+    const cat = own ? catalog[own] : undefined;
+    if (cat && !slot.done && !PREREQS.some((p) => p.course === own)) {
+      for (const g of cat.groups) {
+        if (g.any.some((c) => codes.includes(c))) continue;
+        const pos = g.any.map((c) => positionOfCode(plan, c)).filter((x) => x !== undefined);
+        const list = g.any.join(" or ");
+        if (pos.length === 0) {
+          issues.push({ level: "warning", slotId: slot.id, message: `${own} needs ${list} first (UT catalog), and it is not on your plan.` });
+          continue;
+        }
+        const ok = pos.some((x) => x === "credited" || (x as number) < here || (g.same && x === here));
+        if (!ok) issues.push({ level: "error", slotId: slot.id, message: `${own} needs ${list} ${g.same ? "in the same or an earlier term" : "in an earlier term"} (UT catalog).` });
       }
     }
     for (const seq of SEQUENCES) {

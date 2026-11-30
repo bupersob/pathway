@@ -12,6 +12,7 @@ import { PROGRAMS } from "@/lib/data/programs";
 import { buildPlan, validate } from "@/lib/engine";
 import { CORE_NAMES, coreOf, hoursOf, norm } from "@/lib/core";
 import { PREREQS } from "@/lib/data/prereqs";
+import { prereqShort } from "@/lib/prereqText";
 import {
   CREDIT_LABEL, audit as runAudit, blankSchedule, optionsFor, scheduleToPlan, seedSchedule, termHours, uid,
   type CatalogCourse, type CreditKind, type Item, type Schedule, type Term,
@@ -97,6 +98,7 @@ function Card({ item, issues, dim, selected, onOpen, onDragStart }: { item: Item
   const err = issues.find((i) => i.level === "error");
   const warn = issues.find((i) => i.level === "warning");
   const placeholder = !item.code;
+  const pre = prereqShort(useStore().prereqs[item.code ? norm(item.code) : ""]);
   return (
     <div
       className={`pcard ${placeholder ? "ph" : ""} ${err ? "has-error" : warn ? "has-warning" : ""} ${dim ? "dim" : ""} ${selected ? "selected" : ""}`}
@@ -109,6 +111,7 @@ function Card({ item, issues, dim, selected, onOpen, onDragStart }: { item: Item
         </span>
         {!placeholder && <span className="pcard-title">{item.title || "Custom course"}</span>}
         {item.req && <span className="tiny">Fills: {item.req}</span>}
+        {pre && item.status !== "taken" && <span className="tiny pcard-pre">Needs {pre}</span>}
         <span className="card-meta">
           {catTag(item)}
           {item.status === "taken" && !item.credit && <span className="tag green"><Check aria-hidden="true" />Taken</span>}
@@ -123,6 +126,23 @@ function Card({ item, issues, dim, selected, onOpen, onDragStart }: { item: Item
 }
 
 /* ---------------- Drawer ---------------- */
+
+function PrereqBlock({ code, entry, verified }: { code: string; entry: ReturnType<typeof useStore>["prereqs"][string] | undefined; verified?: string }) {
+  const url = `https://catalog.utexas.edu/search/?P=${encodeURIComponent(code.replace(/ (\d)(\d\d[A-Z]{0,2})$/, " X$2"))}`;
+  const link = <a href={url} target="_blank" rel="noreferrer">UT catalog <ExternalLink size={12} aria-hidden="true" /></a>;
+  return (
+    <div className="small prereq-block" aria-live="polite">
+      <strong>Prerequisites</strong>
+      {verified && <p style={{ margin: "4px 0" }}>Checked on your plan: {verified}.</p>}
+      {!entry || entry.loading ? <p className="muted" style={{ margin: "4px 0" }}>Looking this course up in the UT catalog…</p>
+        : entry.error ? <p style={{ margin: "4px 0" }}>Pathway could not reach the UT catalog just now. Check the {link} directly.</p>
+        : entry.text ? <p style={{ margin: "4px 0" }}>&ldquo;{entry.text}&rdquo; ({link})</p>
+        : entry.found === false ? <p style={{ margin: "4px 0" }}>This course is not in the current UT catalog. Check the course number in the {link}.</p>
+        : <p style={{ margin: "4px 0" }}>The UT catalog lists no prerequisites for {code} ({link}).</p>}
+      {entry && !entry.loading && !entry.error && entry.other.length > 0 && <p className="tiny" style={{ margin: "4px 0" }}>Pathway cannot check these, so confirm them yourself: {entry.other.join("; ")}.</p>}
+    </div>
+  );
+}
 function Drawer({ item, term, terms, issues, catalog, onChange, onMove, onRemove, onClose }: {
   item: Item; term: Term; terms: Term[]; issues: Issue[]; catalog: CatalogCourse[];
   onChange: (patch: Partial<Item>) => void; onMove: (termId: string) => void; onRemove: () => void; onClose: () => void;
@@ -137,9 +157,16 @@ function Drawer({ item, term, terms, issues, catalog, onChange, onMove, onRemove
   }, [onClose]);
   const stat = item.code ? s.grades?.courses[norm(item.code)] : undefined;
   const prereq = item.code ? PREREQS.find((p) => p.course === norm(item.code!)) : undefined;
+  const cat = item.code ? s.prereqs[norm(item.code)] : undefined;
   const opts = useMemo(() => optionsFor(item, catalog), [item, catalog]);
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? opts.list : opts.list.slice(0, 12);
+  const { ensurePrereqs } = s;
+  const shownKey = shown.map((c) => c.code).join(",");
+  useEffect(() => {
+    const t = setTimeout(() => ensurePrereqs([...(item.code ? [item.code] : []), ...shownKey.split(",").filter((c) => c && !c.includes(" X"))]), 250);
+    return () => clearTimeout(t);
+  }, [item.code, shownKey, ensurePrereqs]);
   const pick = (c: CatalogCourse) => onChange({ code: c.code, title: c.title || item.title, hours: c.code.match(/ X/) ? item.hours : hoursOf(c.code), req: item.req ?? (!item.code ? item.title : undefined), core: item.core ?? coreOf(c.code) });
 
   return (
@@ -171,7 +198,7 @@ function Drawer({ item, term, terms, issues, catalog, onChange, onMove, onRemove
           <div className="opt-list">
             {shown.map((c) => (
               <button key={c.code} className={`opt ${item.code && norm(item.code) === c.code ? "on" : ""}`} onClick={() => pick(c)}>
-                <span><span className="code">{c.code}</span> <span className="small muted">{c.title}</span></span>
+                <span><span className="code">{c.code}</span> <span className="small muted">{c.title}</span>{prereqShort(s.prereqs[c.code]) && <span className="tiny opt-pre">Needs {prereqShort(s.prereqs[c.code])}</span>}</span>
                 {c.gpa != null && <span className="tiny num">avg {c.gpa.toFixed(2)}</span>}
               </button>
             ))}
@@ -214,9 +241,9 @@ function Drawer({ item, term, terms, issues, catalog, onChange, onMove, onRemove
         </select>
       </div>
 
-      {(prereq || stat || item.note) && <hr className="divider" style={{ margin: "16px 0" }} />}
+      {(item.code || stat || item.note) && <hr className="divider" style={{ margin: "16px 0" }} />}
       {item.note && <p className="small">{item.note}</p>}
-      {prereq && <p className="small"><strong>Prerequisite</strong> (verified in the catalog): {prereq.groups.map((g) => g.join(" or ")).join(" and ")}{prereq.grade ? `, grade ${prereq.grade} or better` : ""}.</p>}
+      {item.code && <PrereqBlock code={norm(item.code)} entry={cat} verified={prereq ? `${prereq.groups.map((g) => g.join(" or ")).join(" and ")}${prereq.grade ? `, grade ${prereq.grade} or better` : ""}` : undefined} />}
       {stat && (
         <p className="small num"><strong>Recent grades</strong> ({s.grades?.terms[0]} to {s.grades?.terms.at(-1)}): average {stat.gpa.toFixed(2)}, {Math.round(stat.a * 100)}% A or A-, {Math.round(stat.df * 100)}% D or F, from {stat.n.toLocaleString()} grades.</p>
       )}
@@ -505,7 +532,7 @@ export function Planner() {
             );
           })}
           <button className="btn sm no-print" style={{ marginTop: 6 }} onClick={addSemester}><Plus aria-hidden="true" /> Add a semester</button>
-          <p className="tiny no-print" style={{ marginTop: 10 }}>Drag cards between terms, or open a card to change its term, status, or course. Red outlines break a prerequisite verified in the UT catalog; yellow ones break UT&rsquo;s suggested order.</p>
+          <p className="tiny no-print" style={{ marginTop: 10 }}>Drag cards between terms, or open a card to change its term, status, or course. Each card lists the prerequisites the UT catalog gives for it. A red outline means a prerequisite comes too late; a yellow one means it is missing from your plan or breaks UT&rsquo;s suggested order.</p>
         </div>
 
         <div className="side no-print">
@@ -571,7 +598,7 @@ function RuleCheck({ errors, warnings, others, onOpen }: { errors: Issue[]; warn
   return (
     <section className="panel" aria-label="Rule check">
       <h2>{errors.length ? <AlertCircle style={{ color: "var(--error)" }} aria-hidden="true" /> : <BadgeCheck style={{ color: "var(--ok)" }} aria-hidden="true" />} Rule check</h2>
-      {errors.length + warnings.length + others.length === 0 && <p className="small muted">No problems. Every verified prerequisite comes before the course that needs it.</p>}
+      {errors.length + warnings.length + others.length === 0 && <p className="small muted">No problems. Every prerequisite from the UT catalog comes before the course that needs it.</p>}
       <ul className="issue-list">
         {[...errors, ...warnings].slice(0, 8).map((i, k) => (
           <li key={k} className={i.level}>{i.level === "error" ? <AlertCircle aria-hidden="true" /> : <AlertTriangle aria-hidden="true" />}<button className="linkish" style={{ color: "var(--ink)" }} onClick={() => i.slotId && onOpen(i.slotId)}>{i.message}</button></li>
@@ -661,6 +688,8 @@ function AskPanel({ sch, onChanged }: { sch: Schedule; onChanged: Changed }) {
       if (t.kind === "summer" && !t.items.length) continue;
       lines.push(`${t.kind === "summer" ? `Summer after term ${n}` : `Term ${n}`} (${t.label}, ${termHours(t)} h): ${t.items.map((i) => `${i.code ? `${i.code} ${i.title}` : `[choose a course] ${i.title}`} [${i.hours}h${i.status !== "planned" ? `, ${i.status}` : ""}]`).join("; ")}`);
     }
+    const pre = sch.terms.flatMap((t) => t.items).map((i) => (i.code ? [i.code, prereqShort(s.prereqs[norm(i.code)])] as const : undefined)).filter((x) => x?.[1]);
+    if (pre.length) lines.push(`Prerequisites from the UT catalog: ${pre.map((x) => `${x![0]} needs ${x![1]}`).join("; ")}.`);
     lines.push(`Rule check: ${s.activeIssues.map((i) => `${i.level}: ${i.message}`).join(" | ") || "no problems"}.`);
     const g = sch.terms.flatMap((t) => t.items).map((i) => (i.code ? [i.code, s.grades?.courses[norm(i.code)]] as const : undefined)).filter((x) => x?.[1] && (x[1].gpa < 3 || x[1].df >= 0.08));
     if (g.length) lines.push(`Grade data (Fall 2023-Fall 2025): ${g.map((x) => `${x![0]} avg ${x![1]!.gpa}, ${Math.round(x![1]!.df * 100)}% D/F`).join("; ")}.`);
@@ -694,8 +723,9 @@ function AskPanel({ sch, onChanged }: { sch: Schedule; onChanged: Changed }) {
         if (!dest) { results.push({ text: `Skipped "${m.code}": there is no summer after that term.`, ok: false }); continue; }
         if (dest.id === hit.t.id) { results.push({ text: `${hit.i.code ?? hit.i.title} is already in ${dest.label}.`, ok: false }); continue; }
         const trial: Schedule = { ...cur, terms: cur.terms.map((t) => ({ ...t, items: t.id === dest!.id ? [...t.items, hit.i] : t.items.filter((x) => x.id !== hit.i.id) })) };
-        const before = validate(scheduleToPlan(cur), program).filter((x) => x.level === "error").length;
-        const afterIssues = validate(scheduleToPlan(trial), program).filter((x) => x.level === "error");
+        const ready = Object.fromEntries(Object.entries(s.prereqs).filter(([, v]) => !v.loading && !v.error));
+        const before = validate(scheduleToPlan(cur), program, ready).filter((x) => x.level === "error").length;
+        const afterIssues = validate(scheduleToPlan(trial), program, ready).filter((x) => x.level === "error");
         if (afterIssues.length > before) results.push({ text: `Rejected moving ${hit.i.code ?? hit.i.title} to ${dest.label}: ${afterIssues.at(-1)!.message}`, ok: false });
         else { cur = trial; results.push({ text: `Moved ${hit.i.code ?? hit.i.title} to ${dest.label}. Pathway's rules found no new problems.`, ok: true }); }
       }
