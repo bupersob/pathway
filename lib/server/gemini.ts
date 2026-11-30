@@ -6,9 +6,30 @@ export function aiAvailable(): boolean {
   return Boolean(process.env.GEMINI_API_KEY);
 }
 
-function models(): string[] {
-  const list = [process.env.GEMINI_MODEL, "gemini-flash-latest", "gemini-2.5-flash"].filter(Boolean) as string[];
-  return Array.from(new Set(list));
+const FALLBACK = ["gemini-flash-latest", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"];
+let discovered: { at: number; list: string[] } | undefined;
+
+/** Asks the API which text models this key can use, newest Flash first, so a retired model name never breaks the site. */
+async function discover(key: string): Promise<string[]> {
+  if (discovered && Date.now() - discovered.at < 6 * 3600_000) return discovered.list;
+  try {
+    const res = await fetch(`${ENDPOINT}?pageSize=200`, { headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+    const version = (n: string) => Number(n.match(/gemini-(\d+(?:\.\d+)?)/)?.[1] ?? 0);
+    const list = (data.models ?? [])
+      .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
+      .map((m) => m.name.replace(/^models\//, ""))
+      .filter((n) => /^gemini-.*flash/.test(n) && !/tts|live|image|audio|transcribe|embedding|robotics|thinking|exp/.test(n))
+      .sort((a, b) => Number(/preview/.test(a)) - Number(/preview/.test(b)) || Number(/lite/.test(a)) - Number(/lite/.test(b)) || version(b) - version(a));
+    discovered = { at: Date.now(), list };
+    return list;
+  } catch { return []; }
+}
+
+async function models(key: string): Promise<string[]> {
+  const list = [process.env.GEMINI_MODEL, ...(await discover(key)), ...FALLBACK].filter(Boolean) as string[];
+  return Array.from(new Set(list)).slice(0, 8);
 }
 
 export type GeminiTurn = { role: "user" | "model"; text: string };
@@ -27,7 +48,8 @@ export async function geminiJson<T>(system: string, turns: GeminiTurn[], schema:
     generationConfig: { responseMimeType: "application/json", responseSchema: schema, temperature, maxOutputTokens: 2048 },
   };
   let lastError = "";
-  for (const model of models()) {
+  let limited = false;
+  for (const model of await models(key)) {
     const res = await fetch(`${ENDPOINT}/${model}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
@@ -36,7 +58,7 @@ export async function geminiJson<T>(system: string, turns: GeminiTurn[], schema:
     }).catch((e) => { lastError = String(e); return undefined; });
     if (!res) continue;
     if (res.status === 404) { lastError = `model ${model} not found`; continue; }
-    if (res.status === 429) throw new AiError("The AI service is rate-limited right now. Wait a minute and try again.", 429);
+    if (res.status === 429) { limited = true; lastError = `model ${model} is rate-limited`; continue; } // each model has its own free-tier quota
     if (!res.ok) { lastError = `${res.status} ${(await res.text()).slice(0, 200)}`; continue; }
     const data = await res.json();
     const text: string | undefined = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("");
@@ -49,5 +71,6 @@ export async function geminiJson<T>(system: string, turns: GeminiTurn[], schema:
       lastError = "unparseable response";
     }
   }
+  if (limited) throw new AiError("The AI service is rate-limited right now. Wait a minute and try again.", 429);
   throw new AiError(`AI request failed: ${lastError}`);
 }

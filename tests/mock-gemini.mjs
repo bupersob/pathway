@@ -5,6 +5,7 @@ http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", () => {
+    if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ models: [{ name: "models/gemini-9.9-flash-tts", supportedGenerationMethods: ["generateContent"] }, { name: "models/gemini-9.0-flash", supportedGenerationMethods: ["generateContent"] }] })); return; }
     const j = JSON.parse(body || "{}");
     const sys = j.systemInstruction?.parts?.[0]?.text ?? "";
     const last = j.contents?.at(-1)?.parts?.[0]?.text ?? "";
