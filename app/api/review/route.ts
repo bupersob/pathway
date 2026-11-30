@@ -1,7 +1,7 @@
 import { geminiJson, AiError, aiAvailable } from "@/lib/server/gemini";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 type Open = { id: string; label: string; term: string; options: { code: string; title: string; needs?: string }[] };
 type Body = { context: string; open: Open[]; terms: number };

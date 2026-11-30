@@ -6,6 +6,7 @@ import { TOPICS, TOPIC_LABEL, type Topic } from "@/lib/scripted";
 import type { ChatMessage, Profile, Status } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 type Body = { status: Status; profile: Profile; messages: ChatMessage[]; remaining: Topic[] };
 type Out = { reply: string; topic: string; updates: ProfileUpdates };

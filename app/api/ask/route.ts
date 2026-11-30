@@ -1,6 +1,7 @@
 import { geminiJson, AiError, aiAvailable } from "@/lib/server/gemini";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 type Body = { question: string; context: string };
 type Out = { answer: string; moves: { code: string; term: number; summer: boolean }[] };

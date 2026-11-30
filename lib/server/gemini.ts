@@ -6,7 +6,11 @@ export function aiAvailable(): boolean {
   return Boolean(process.env.GEMINI_API_KEY);
 }
 
-const FALLBACK = ["gemini-flash-latest", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"];
+// Tested on this key on 2026-11-30: 3.5 Flash answers in about 1.5 s and 3.5 Flash-Lite in about 0.5 s on the free tier,
+// while newer Flash models were overloaded (503) or slow, and 2.5 models are closed to new keys.
+const PREFERRED = ["gemini-3.5-flash", "gemini-3.5-flash-lite"];
+const FALLBACK = [...PREFERRED, "gemini-3.6-flash", "gemini-3.7-flash", "gemini-flash-latest", "gemini-flash-lite-latest"];
+const benched = new Map<string, number>(); // model -> time it failed, so later requests skip it for a while
 let discovered: { at: number; list: string[] } | undefined;
 
 /** Asks the API which text models this key can use, newest Flash first, so a retired model name never breaks the site. */
@@ -53,8 +57,11 @@ export async function probeModels(only?: string, listOnly = false): Promise<unkn
 }
 
 async function models(key: string): Promise<string[]> {
-  const list = [process.env.GEMINI_MODEL, ...(await discover(key)), ...FALLBACK].filter(Boolean) as string[];
-  return Array.from(new Set(list)).slice(0, 8);
+  const found = await discover(key);
+  const preferred = PREFERRED.filter((m) => !found.length || found.includes(m));
+  const list = Array.from(new Set([process.env.GEMINI_MODEL, ...preferred, ...found, ...FALLBACK].filter(Boolean) as string[]));
+  const fresh = list.filter((m) => Date.now() - (benched.get(m) ?? 0) > 10 * 60_000);
+  return (fresh.length ? fresh : list).slice(0, 6);
 }
 
 /** The model that answered most recently, for the status check. */
@@ -73,20 +80,24 @@ export async function geminiJson<T>(system: string, turns: GeminiTurn[], schema:
   const body = {
     systemInstruction: { parts: [{ text: system }] },
     contents: turns.map((t) => ({ role: t.role, parts: [{ text: t.text }] })),
-    generationConfig: { responseMimeType: "application/json", responseSchema: schema, temperature, maxOutputTokens: 2048 },
+    generationConfig: { responseMimeType: "application/json", responseSchema: schema, temperature, maxOutputTokens: 8192 },
   };
   let lastError = "";
   let limited = false;
+  const deadline = Date.now() + 40_000;
   for (const model of await models(key)) {
+    const left = deadline - Date.now();
+    if (left < 3000) break;
     const res = await fetch(`${ENDPOINT}/${model}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(25000),
-    }).catch((e) => { lastError = String(e); return undefined; });
+      signal: AbortSignal.timeout(Math.min(20_000, left)),
+    }).catch((e) => { lastError = `${model}: ${String(e).slice(0, 80)}`; benched.set(model, Date.now()); return undefined; });
     if (!res) continue;
-    if (res.status === 404) { lastError = `model ${model} not found`; continue; }
-    if (res.status === 429) { limited = true; lastError = `model ${model} is rate-limited`; continue; } // each model has its own free-tier quota
+    if (res.status === 404) { lastError = `model ${model} not found`; benched.set(model, Date.now()); continue; }
+    if (res.status === 429) { limited = true; lastError = `model ${model} is rate-limited`; benched.set(model, Date.now()); continue; }
+    if (res.status === 503) { lastError = `model ${model} is overloaded`; benched.set(model, Date.now()); continue; } // each model has its own free-tier quota
     if (!res.ok) { lastError = `${res.status} ${(await res.text()).slice(0, 200)}`; continue; }
     const data = await res.json();
     const text: string | undefined = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("");
