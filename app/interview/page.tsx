@@ -110,7 +110,12 @@ export default function Interview() {
         const nextT = data.topic as Topic | "done";
         if (current && !direct && nextT !== current) askedNow.add(current);
         setAiTopic(nextT);
-        s.set({ profile: merged, asked: Array.from(askedNow), messages: [...messages, { role: "advisor", text: data.reply }] });
+        // If the AI asks about something the student just answered, add the real next question.
+        const realNext = nextTopic(status, merged, askedNow);
+        const stale = nextT !== "done" && nextT === current && realNext !== current;
+        const reply = stale && realNext ? `${data.reply}\n\n${questionFor(realNext, status, merged)}` : data.reply;
+        if (stale) setAiTopic(realNext);
+        s.set({ profile: merged, asked: Array.from(askedNow), messages: [...messages, { role: "advisor", text: reply }] });
       } catch (e) {
         setAiFailed((e as Error).message);
         const fallbackNext = nextTopic(status, profile, askedNow);

@@ -42,7 +42,7 @@ Topics still needed, in order: ${b.remaining.map((t) => `${t} (${TOPIC_LABEL[t]}
 All topics for this student: ${TOPICS[b.status].join(", ")}.
 
 Rules:
-- Ask about one topic at a time, in the order above. Set "topic" to the topic your reply asks about, or "done" when every topic is covered.
+- Skip any topic the student's latest message already answered. Ask about one topic at a time, in the order above. Set "topic" to the topic your reply asks about, or "done" when every topic is covered.
 - Keep "reply" under 70 words, warm and plain. Briefly acknowledge what the student just said, then ask the next question.
 - Extract every fact from the student's latest message into "updates". Leave fields null when the student did not give them. Do not repeat facts already in the profile.
 - majorName must be one of the catalog program names listed below, the closest match to what the student said.

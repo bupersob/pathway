@@ -144,7 +144,6 @@ export const PILOT_PLANS: ProgramPlan[] = [ece, cs, me, bio, eco];
 /** Catalog slugs (from the programs index) that map onto a verified pilot plan. */
 export const PILOT_ALIASES: Record<string, string> = {
   "electrical-computer-engineering-communications-signal-processing-networks-systems-bsece": ece.slug,
-  "electrical-computer-engineering-honors-bsece": ece.slug,
   [ece.slug]: ece.slug,
   [cs.slug]: cs.slug,
   [me.slug]: me.slug,
