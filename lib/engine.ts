@@ -274,7 +274,7 @@ export function validate(plan: Plan, program: ProgramPlan, catalog: CatalogPrere
     const here = position(plan, slot.id)!;
     const codes = slotCodes(slot);
     for (const p of PREREQS) {
-      if (!codes.includes(p.course)) continue;
+      if (!codes.includes(p.course) || catalog[p.course]) continue; // the live catalog entry wins when it has loaded
       for (const group of p.groups) {
         const pos = group.map((c) => positionOfCode(plan, c)).filter((x) => x !== undefined);
         if (pos.length === 0) continue; // prerequisite not part of this degree plan
@@ -282,10 +282,10 @@ export function validate(plan: Plan, program: ProgramPlan, catalog: CatalogPrere
         if (!ok) issues.push({ level: "error", slotId: slot.id, message: `${slot.code} needs ${group.join(" or ")}${p.grade ? ` (grade of ${p.grade} or better)` : ""} in an earlier term.` });
       }
     }
-    // Prerequisites read from the UT catalog for this course (skipped when a hand-verified rule already covers it).
+    // Prerequisites read from the UT catalog for this course.
     const own = slot.code ? norm(slot.code) : undefined;
     const cat = own ? catalog[own] : undefined;
-    if (cat && !slot.done && !PREREQS.some((p) => p.course === own)) {
+    if (cat && !slot.done) {
       for (const g of cat.groups) {
         if (g.any.some((c) => codes.includes(c))) continue;
         const pos = g.any.map((c) => positionOfCode(plan, c)).filter((x) => x !== undefined);

@@ -328,4 +328,8 @@ const CASES: { c: string; groups: { any: string[]; same: boolean }[]; other: str
  }
 ];
 for (const k of CASES) { const r = parsePrereq(k.c); assert.deepEqual(r.groups, k.groups, k.c); assert.deepEqual(r.other, k.other, k.c); }
+for (const [c, groups] of [
+  ["Prerequisite: Biology 311C and 311D with a grade of at least C- in each and credit or registration for Statistics and Data Sciences 320E, 321, or 302F.",
+    [{ any: ["BIO 311C"], same: false }, { any: ["BIO 311D"], same: false }, { any: ["SDS 320E", "SDS 321", "SDS 302F"], same: true }]],
+] as const) assert.deepEqual(parsePrereq(c).groups, groups, c);
 console.log(`prereq parser: ${CASES.length} cases pass`);

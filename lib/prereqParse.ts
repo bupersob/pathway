@@ -47,6 +47,16 @@ function parseClause(raw: string, allCo: boolean): Block {
   let c = raw.trim().replace(/\.$/, "").replace(/\s*with a grade of at least (a )?[A-F][+-]?( in each)?/gi, "").replace(/^(and|or)\s+/i, "").replace(/[\s,]+$/, "");
   // Mark where same-term courses start, then drop the phrase so its "or" is not read as a choice.
   c = c.replace(/\b(credit (or|and) registration|registration|concurrent enrollment) (for|in)\s+/gi, "~").replace(/\bcredit (for|in)\s+/gi, "");
+  // "A and B and credit or registration for C, D, or E": the corequisite part is its own required piece.
+  const pieces = c.split(/,?\s+and\s+(?=~)/);
+  if (pieces.length > 1) {
+    const parts = pieces.map((x) => parseCore(x, allCo));
+    return { groups: parts.flatMap((x) => x.groups), other: parts.flatMap((x) => x.other), open: false };
+  }
+  return parseCore(c, allCo);
+}
+
+function parseCore(c: string, allCo: boolean): Block {
   const groups: Group[] = [];
   const other: string[] = [];
   if (!codesIn(c).length) return { groups, other: isCondition(c) ? [readable(c)] : [], open: false };

@@ -243,7 +243,7 @@ function Drawer({ item, term, terms, issues, catalog, onChange, onMove, onRemove
 
       {(item.code || stat || item.note) && <hr className="divider" style={{ margin: "16px 0" }} />}
       {item.note && <p className="small">{item.note}</p>}
-      {item.code && <PrereqBlock code={norm(item.code)} entry={cat} verified={prereq ? `${prereq.groups.map((g) => g.join(" or ")).join(" and ")}${prereq.grade ? `, grade ${prereq.grade} or better` : ""}` : undefined} />}
+      {item.code && <PrereqBlock code={norm(item.code)} entry={cat} verified={prereq && (!cat || cat.error || cat.loading) ? `${prereq.groups.map((g) => g.join(" or ")).join(" and ")}${prereq.grade ? `, grade ${prereq.grade} or better` : ""}` : undefined} />}
       {stat && (
         <p className="small num"><strong>Recent grades</strong> ({s.grades?.terms[0]} to {s.grades?.terms.at(-1)}): average {stat.gpa.toFixed(2)}, {Math.round(stat.a * 100)}% A or A-, {Math.round(stat.df * 100)}% D or F, from {stat.n.toLocaleString()} grades.</p>
       )}
