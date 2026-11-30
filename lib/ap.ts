@@ -46,7 +46,9 @@ export function apDecisions(scores: ApScore[], program: ProgramPlan, completed: 
         const hours = hoursOf(chosen);
         const key = `${s.exam}|${chosen}`;
         const base = { key, exam: s.exam, score: s.score, course: chosen, hours };
-        const caution = rule.notes;
+        // A rule-level note only applies to the course it names (or to all, when it names none).
+        const named = rule.notes?.match(/[A-Z]{1,3}(?: [A-Z])? \d{3}[A-Z]?/g);
+        const caution = !rule.notes || !named || named.map(norm).includes(chosen) ? rule.notes : undefined;
         if (completed.map(norm).includes(chosen)) {
           out.push({ ...base, verdict: "skip", reason: `You already completed ${chosen} at UT, so this credit would duplicate it.` });
           continue;

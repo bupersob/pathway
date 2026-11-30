@@ -54,8 +54,8 @@ export default function Credits() {
                       <td className="small" style={{ maxWidth: 340 }}>{d.reason}{d.caution && <div className="tiny" style={{ marginTop: 4 }}>UT note: {d.caution}</div>}</td>
                       <td>
                         <div className="seg" role="group" aria-label={`Claim ${d.course}?`}>
-                          <button aria-pressed={choice === "claim"} onClick={() => s.update((p) => ({ ...p, apChoices: { ...p.apChoices, [d.key]: "claim" } }))}>Claim</button>
-                          <button aria-pressed={choice === "skip"} onClick={() => s.update((p) => ({ ...p, apChoices: { ...p.apChoices, [d.key]: "skip" } }))}>Skip</button>
+                          <button aria-pressed={choice === "claim"} onClick={() => s.setApChoice(d, "claim")}>Claim</button>
+                          <button aria-pressed={choice === "skip"} onClick={() => s.setApChoice(d, "skip")}>Skip</button>
                         </div>
                       </td>
                     </tr>
@@ -64,7 +64,7 @@ export default function Credits() {
               </tbody>
             </table>
           </div>
-          <p className="tiny" style={{ marginTop: 8 }}>Your choices update the degree plan right away: claimed courses move to &ldquo;Credit you already have.&rdquo;</p>
+          <p className="tiny" style={{ marginTop: 8 }}>Your choices update your current plan right away: claimed courses move to &ldquo;Credit before UT&rdquo; and the course they replace leaves your semesters.</p>
         </>
       )}
 

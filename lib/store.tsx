@@ -7,7 +7,9 @@ import { apDecisions, apSummary, type ApDecision } from "./ap";
 import { buildPlan, transferCredits, validate, type Credit, type Location } from "./engine";
 import { readiness, type GradeData, type Readiness } from "./readiness";
 import type { Topic } from "./scripted";
-import { norm } from "./core";
+import { coreOf, hoursOf, isLanguage, norm } from "./core";
+import { audit, scheduleToPlan, seedSchedule, uid, type CatalogCourse, type Item, type Schedule } from "./schedule";
+import { PILOT_PLANS } from "./data/plans";
 
 type Saved = {
   status?: Status;
@@ -17,10 +19,12 @@ type Saved = {
   apChoices: Record<string, "claim" | "skip">;
   moves: Record<string, Location>;
   interviewDone: boolean;
+  schedules: Schedule[];
+  activeId?: string;
 };
 
 const EMPTY_PROFILE: Profile = { apScores: [], transfer: [], completed: [] };
-const EMPTY: Saved = { profile: EMPTY_PROFILE, messages: [], asked: [], apChoices: {}, moves: {}, interviewDone: false };
+const EMPTY: Saved = { profile: EMPTY_PROFILE, messages: [], asked: [], apChoices: {}, moves: {}, interviewDone: false, schedules: [] };
 const KEY = "pathway:v1";
 
 type ProgramState = { plan?: ProgramPlan; loading: boolean; error?: string };
@@ -36,6 +40,16 @@ type Ctx = Saved & {
   ready?: Readiness;
   plan?: Plan;
   issues: Issue[];
+  active?: Schedule;
+  activeProgram: ProgramState;
+  activeIssues: Issue[];
+  activeAudit?: ReturnType<typeof audit>;
+  catalog: CatalogCourse[];
+  programFor: (slug: string) => ProgramState;
+  ensureProgram: (slug: string) => void;
+  editActive: (fn: (s: Schedule) => Schedule) => void;
+  seedFromAnswers: (name?: string) => string | undefined;
+  setApChoice: (d: ApDecision, choice: "claim" | "skip") => void;
   set: (patch: Partial<Saved>) => void;
   update: (fn: (s: Saved) => Saved) => void;
   reset: () => void;
@@ -49,7 +63,8 @@ function readSaved(): Saved {
     const raw = window.localStorage.getItem(KEY);
     if (!raw) return EMPTY;
     const v = JSON.parse(raw) as Saved;
-    return { ...EMPTY, ...v, profile: { ...EMPTY_PROFILE, ...v.profile } };
+    if (!v || typeof v !== "object") return EMPTY;
+    return { ...EMPTY, ...v, profile: { ...EMPTY_PROFILE, ...(v.profile ?? {}) }, schedules: Array.isArray(v.schedules) ? v.schedules : [], asked: Array.isArray(v.asked) ? v.asked : [], messages: Array.isArray(v.messages) ? v.messages : [] };
   } catch {
     return EMPTY;
   }
@@ -87,6 +102,7 @@ export const EXAMPLES: Record<"freshman" | "current", Saved> = {
     apChoices: {},
     moves: {},
     interviewDone: true,
+    schedules: [],
   },
   current: {
     status: "current",
@@ -111,6 +127,7 @@ export const EXAMPLES: Record<"freshman" | "current", Saved> = {
     apChoices: {},
     moves: {},
     interviewDone: true,
+    schedules: [],
   },
 };
 
@@ -134,19 +151,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [saved, hydrated]);
 
   const slug = saved.profile.majorSlug;
+  const ensureProgram = useCallback((sl: string) => {
+    if (!sl || pilotFor(sl)) return;
+    setRemote((r) => {
+      if (r[sl]) return r;
+      fetch(`/api/program?slug=${encodeURIComponent(sl)}`)
+        .then(async (res) => {
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.error ?? "Could not load this program");
+          setRemote((m) => ({ ...m, [sl]: { loading: false, plan: d } }));
+        })
+        .catch((e) => setRemote((m) => ({ ...m, [sl]: { loading: false, error: (e as Error).message } })));
+      return { ...r, [sl]: { loading: true } };
+    });
+  }, []);
+  const programFor = useCallback((sl: string): ProgramState => {
+    const pl = pilotFor(sl);
+    return pl ? { plan: pl, loading: false } : remote[sl] ?? { loading: true };
+  }, [remote]);
+  useEffect(() => { if (slug) ensureProgram(slug); }, [slug, ensureProgram]);
   const pilot = pilotFor(slug);
-  useEffect(() => {
-    if (!slug || pilot || remote[slug]) return;
-    setRemote((r) => ({ ...r, [slug]: { loading: true } }));
-    fetch(`/api/program?slug=${encodeURIComponent(slug)}`)
-      .then(async (r) => {
-        const d = await r.json();
-        if (!r.ok) throw new Error(d.error ?? "Could not load this program");
-        setRemote((m) => ({ ...m, [slug]: { loading: false, plan: d } }));
-      })
-      .catch((e) => setRemote((m) => ({ ...m, [slug]: { loading: false, error: (e as Error).message } })));
-  }, [slug, pilot, remote]);
-
   const program: ProgramState = pilot ? { plan: pilot, loading: false } : slug ? remote[slug] ?? { loading: true } : { loading: false };
 
   const profile = useMemo(() => ({ ...saved.profile, status: saved.status ?? saved.profile.status }), [saved.profile, saved.status]);
@@ -159,6 +183,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ...profile.completed.map((c) => ({ code: norm(c), source: "completed" as const, note: "Completed at UT" })),
       ...ap.final.filter((d) => d.final === "claim").map((d) => ({ code: d.course, source: "ap" as const, note: `AP ${d.exam}: ${d.score}` })),
       ...transferCredits(profile.transfer),
+      ...(profile.prior ?? []).map((c) => ({ code: norm(c.code), source: "transfer" as const, note: c.note ?? `${c.credit === "ib" ? "IB" : c.credit === "cbe" ? "Credit by exam" : c.credit === "dual" ? "Dual credit" : "College credit"}: ${norm(c.code)}` })),
     ];
     const ready = readiness(profile, p, grades);
     const plan = buildPlan(p, profile, { credits, maxLoad: ready.maxLoad, firstLoad: ready.firstLoad, compact: true, moves: saved.moves });
@@ -170,7 +195,75 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const reset = useCallback(() => setSaved(EMPTY), []);
   const loadExample = useCallback((which: "freshman" | "current") => setSaved(EXAMPLES[which]), []);
 
-  const value: Ctx = { ...saved, profile, hydrated, ai, grades, program, ...derived, set, update, reset, loadExample };
+  const active = saved.schedules.find((x) => x.id === saved.activeId) ?? saved.schedules[0];
+  useEffect(() => { if (active) ensureProgram(active.programSlug); }, [active?.programSlug, ensureProgram]); // eslint-disable-line react-hooks/exhaustive-deps
+  const activeProgram = active ? programFor(active.programSlug) : { loading: false };
+
+  const catalog = useMemo<CatalogCourse[]>(() => {
+    const map = new Map<string, CatalogCourse>();
+    if (grades) for (const [code, v] of Object.entries(grades.courses)) map.set(code, { code, title: v.t, gpa: v.gpa });
+    for (const p of PILOT_PLANS) for (const sl of p.semesters.flat()) if (sl.code) map.set(norm(sl.code), { code: norm(sl.code), title: sl.label, gpa: map.get(norm(sl.code))?.gpa });
+    return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+  }, [grades]);
+
+  const activeDerived = useMemo(() => {
+    if (!active || !activeProgram.plan) return { activeIssues: [] as Issue[], activeAudit: undefined };
+    return { activeIssues: validate(scheduleToPlan(active), activeProgram.plan), activeAudit: audit(active, activeProgram.plan) };
+  }, [active, activeProgram.plan]);
+
+  const editActive = useCallback((fn: (s: Schedule) => Schedule) => {
+    setSaved((prev) => {
+      const cur = prev.schedules.find((x) => x.id === prev.activeId) ?? prev.schedules[0];
+      if (!cur) return prev;
+      return { ...prev, schedules: prev.schedules.map((x) => (x.id === cur.id ? fn(x) : x)) };
+    });
+  }, []);
+
+  const seedFromAnswers = useCallback((name?: string) => {
+    if (!derived.plan || !program.plan) return undefined;
+    const sch = seedSchedule(derived.plan, program.plan, profile, name ?? "AI starting plan");
+    setSaved((prev) => ({ ...prev, schedules: [...prev.schedules, sch], activeId: sch.id }));
+    return sch.id;
+  }, [derived.plan, program.plan, profile]);
+
+  const setApChoice = useCallback((d: ApDecision, choice: "claim" | "skip") => {
+    setSaved((prev) => {
+      const next = { ...prev, apChoices: { ...prev.apChoices, [d.key]: choice } };
+      const cur = prev.schedules.find((x) => x.id === prev.activeId) ?? prev.schedules[0];
+      const prog = cur ? programFor(cur.programSlug).plan : undefined;
+      if (!cur || !prog) return next;
+      const terms = cur.terms.map((t) => ({ ...t, items: [...t.items] }));
+      const prior = terms.find((t) => t.kind === "prior")!;
+      const code = norm(d.course);
+      const existing = prior.items.findIndex((i) => i.credit === "ap" && (i.apKey === d.key || norm(i.code ?? "") === code));
+      if (choice === "claim" && existing < 0) {
+        let restore: Item["restore"];
+        for (const t of terms) {
+          if (t.kind === "prior") continue;
+          const k = t.items.findIndex((i) => (i.code && [i.code, ...(i.alts ?? [])].map(norm).includes(code)) || (!i.code && i.core && i.core === coreOf(code)) || (!i.code && i.fill === "foreign-language" && isLanguage(code)));
+          if (k >= 0) { restore = { item: t.items[k], termId: t.id }; t.items.splice(k, 1); break; }
+        }
+        prior.items.push({ id: uid(), code, title: restore?.item.title && restore.item.code ? restore.item.title : `AP ${d.exam}`, hours: hoursOf(code), category: restore?.item.category ?? "elective", core: restore?.item.core ?? coreOf(code), slotId: restore?.item.slotId, req: restore && !restore.item.code ? restore.item.title : undefined, status: "taken", credit: "ap", note: `AP ${d.exam}: ${d.score}`, apKey: d.key, restore });
+      }
+      if (choice === "skip" && existing >= 0) {
+        const it = prior.items.splice(existing, 1)[0];
+        let back = it.restore?.item;
+        let termId = it.restore?.termId;
+        if (!back && it.slotId) {
+          const si = prog.semesters.findIndex((sem) => sem.some((sl) => sl.id === it.slotId));
+          const sl = prog.semesters[si]?.find((x) => x.id === it.slotId);
+          if (sl) {
+            back = { id: uid(), code: sl.code, title: sl.label, hours: sl.hours, category: sl.category, core: sl.core, fill: sl.fill, alts: sl.alts, slotId: sl.id, status: "planned" };
+            termId = terms.filter((t) => t.kind === "fall" || t.kind === "spring")[si]?.id;
+          }
+        }
+        if (back) (terms.find((t) => t.id === termId) ?? terms.find((t) => t.kind !== "prior"))!.items.push({ ...back, id: uid() });
+      }
+      return { ...next, schedules: prev.schedules.map((x) => (x.id === cur.id ? { ...cur, terms } : x)) };
+    });
+  }, [programFor]);
+
+  const value: Ctx = { ...saved, profile, hydrated, ai, grades, program, ...derived, active, activeProgram, ...activeDerived, catalog, programFor, ensureProgram, editActive, seedFromAnswers, setApChoice, set, update, reset, loadExample };
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }
 

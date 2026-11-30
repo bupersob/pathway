@@ -12,6 +12,7 @@ export type ProfileUpdates = Partial<{
   highestMath: string;
   apScores: ApScore[];
   transfer: string[];
+  prior: { code: string; credit: "ib" | "dual" | "transfer" | "cbe" | "other"; note?: string }[];
   completed: string[];
   semestersDone: number;
   workHours: number;
@@ -68,6 +69,12 @@ export function cleanUpdates(u: ProfileUpdates): ProfileUpdates {
   if (Array.isArray(u.transfer)) {
     out.transfer = u.transfer.map((c) => String(c).toUpperCase().replace(/\s+/g, " ").trim()).filter((c) => TCCN.some((r) => r.tccn === c));
   }
+  if (Array.isArray(u.prior)) {
+    out.prior = u.prior
+      .map((x) => ({ code: norm(String(x.code ?? "")), credit: (["ib", "dual", "transfer", "cbe", "other"].includes(x.credit) ? x.credit : "other") as "other", note: x.note ? String(x.note).slice(0, 120) : undefined }))
+      .filter((x) => /^[A-Z][A-Z ]{0,5} \d{3}[A-Z]{0,2}$/.test(x.code))
+      .slice(0, 40);
+  }
   if (Array.isArray(u.completed)) out.completed = u.completed.map((c) => norm(String(c))).filter((c) => /\d{3}/.test(c)).slice(0, 80);
   if (typeof u.semestersDone === "number" && u.semestersDone >= 0 && u.semestersDone <= 10) out.semestersDone = Math.round(u.semestersDone);
   if (typeof u.workHours === "number" && u.workHours >= 0 && u.workHours <= 60) out.workHours = Math.round(u.workHours);
@@ -115,6 +122,11 @@ export function mergeProfile(p: Profile, u: ProfileUpdates): Profile {
     next.apScores = Array.from(map, ([exam, score]) => ({ exam, score }));
   }
   if (u.transfer?.length) next.transfer = Array.from(new Set([...p.transfer, ...u.transfer]));
+  if (u.prior?.length) {
+    const map = new Map((p.prior ?? []).map((x) => [x.code, x]));
+    for (const x of u.prior) map.set(x.code, x);
+    next.prior = Array.from(map.values());
+  }
   if (u.completed?.length) next.completed = Array.from(new Set([...p.completed, ...u.completed]));
   if (u.semestersDone != null) next.semestersDone = u.semestersDone;
   if (u.workHours != null) next.workHours = u.workHours;

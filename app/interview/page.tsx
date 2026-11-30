@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowUp, Check, Circle, LayoutGrid, Sparkles } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { mergeProfile, type ProfileUpdates } from "@/lib/profileUpdates";
-import { nextTopic, parseAnswer, questionFor, TOPICS, TOPIC_LABEL, type Topic } from "@/lib/scripted";
+import { nextTopic, parseAnswer, questionFor, topicDone, TOPICS, TOPIC_LABEL, type Topic } from "@/lib/scripted";
 import { QuickInput } from "@/components/QuickInput";
 import type { ChatMessage, Profile, Status } from "@/lib/types";
 
@@ -16,7 +16,10 @@ function describe(t: Topic, p: Profile, asked: Set<Topic>): string | undefined {
     case "gpa": return p.gpa != null ? `${p.gpa}${p.gpaScale ? ` on a ${p.gpaScale === 100 ? "100-point" : `${p.gpaScale.toFixed(1)}`} scale` : ""}` : asked.has("gpa") ? "Skipped" : undefined;
     case "math": return [p.highestMath, p.mathConfidence && `${p.mathConfidence} confidence`].filter(Boolean).join(", ") || undefined;
     case "ap": return p.apScores.length ? p.apScores.map((s) => `${s.exam} ${s.score}`).join(", ") : asked.has("ap") ? "None" : undefined;
-    case "transfer": return p.transfer.length ? p.transfer.join(", ") : asked.has("transfer") ? "None" : undefined;
+    case "transfer": {
+      const all = [...p.transfer, ...(p.prior ?? []).map((x) => `${x.code} (${x.credit === "ib" ? "IB" : x.credit === "cbe" ? "credit by exam" : x.credit === "dual" ? "dual credit" : "transfer"})`)];
+      return all.length ? all.join(", ") : asked.has("transfer") ? "None" : undefined;
+    }
     case "completed": return p.semestersDone != null ? `${p.semestersDone} semester${p.semestersDone === 1 ? "" : "s"}${p.completed.length ? `; ${p.completed.join(", ")}` : ""}` : undefined;
     case "work": return p.workHours != null ? `${p.workHours} hours a week` : undefined;
     case "summers": return p.summers == null ? undefined : p.summers ? "Open to summer classes" : "No summer classes";
@@ -38,7 +41,7 @@ export default function Interview() {
   const useAi = s.ai === true && !aiFailed;
 
   const scriptedNext = status ? nextTopic(status, s.profile, asked) : undefined;
-  const topic: Topic | undefined = override ?? (useAi && aiTopic && aiTopic !== "done" && !asked.has(aiTopic) ? aiTopic : scriptedNext);
+  const topic: Topic | undefined = override ?? (useAi && aiTopic && aiTopic !== "done" && !topicDone(aiTopic, s.profile, asked) ? aiTopic : scriptedNext);
   const finished = status && !scriptedNext && !override;
 
   useEffect(() => {
@@ -81,8 +84,8 @@ export default function Interview() {
 
     if (direct) {
       // Structured inputs send the full list, so lists replace instead of merging.
-      const { apScores, transfer, completed, ...rest } = direct;
-      profile = mergeProfile({ ...profile, apScores: apScores ?? profile.apScores, transfer: transfer ?? profile.transfer, completed: completed ?? profile.completed }, rest);
+      const { apScores, transfer, completed, prior, ...rest } = direct;
+      profile = mergeProfile({ ...profile, apScores: apScores ?? profile.apScores, transfer: transfer ?? profile.transfer, completed: completed ?? profile.completed, prior: prior ?? profile.prior }, rest);
       if (current) askedNow.add(current);
     } else if (!useAi && current) {
       const { updates, understood } = parseAnswer(current, msg);
@@ -108,11 +111,11 @@ export default function Interview() {
         if (!res.ok) throw new Error(data.error ?? "The AI advisor is unavailable.");
         const merged = mergeProfile(profile, data.updates ?? {});
         const nextT = data.topic as Topic | "done";
-        if (current && !direct && nextT !== current) askedNow.add(current);
+        if (current && !direct && (nextT !== current || topicDone(current, merged, askedNow))) askedNow.add(current);
         setAiTopic(nextT);
         // If the AI asks about something the student just answered, add the real next question.
         const realNext = nextTopic(status, merged, askedNow);
-        const stale = nextT !== "done" && nextT === current && realNext !== current;
+        const stale = nextT !== "done" && topicDone(nextT, merged, askedNow) && realNext !== nextT;
         const reply = stale && realNext ? `${data.reply}\n\n${questionFor(realNext, status, merged)}` : data.reply;
         if (stale) setAiTopic(realNext);
         s.set({ profile: merged, asked: Array.from(askedNow), messages: [...messages, { role: "advisor", text: reply }] });

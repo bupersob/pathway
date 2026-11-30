@@ -47,6 +47,8 @@ export type Profile = {
   apScores: ApScore[];
   /** TCCN codes for dual credit / community college courses already passed with C- or better. */
   transfer: string[];
+  /** Any other prior credit, entered as the UT course it counts as (IB, other colleges, credit by exam, dual credit without a TCCN match). */
+  prior?: { code: string; credit: "ib" | "dual" | "transfer" | "cbe" | "other"; note?: string }[];
   /** UT course codes already completed (current students). */
   completed: string[];
   semestersDone?: number;
@@ -62,6 +64,8 @@ export type CreditSource = "ap" | "transfer" | "completed";
 export type PlacedSlot = Slot & {
   status: "planned" | "credited" | "summer";
   creditSource?: CreditSource;
+  /** The specific course that earned the credit (for placeholders filled by AP or transfer). */
+  creditCode?: string;
   creditNote?: string;
 };
 

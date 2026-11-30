@@ -10,10 +10,12 @@ import { TCCN } from "@/lib/data/tccn";
 import type { ProfileUpdates } from "@/lib/profileUpdates";
 import type { ApScore, Status } from "@/lib/types";
 import type { Topic } from "@/lib/scripted";
+import { norm } from "@/lib/core";
 
 type Props = { topic: Topic; status: Status; disabled?: boolean; onSubmit: (text: string, updates?: ProfileUpdates) => void };
 
-const TERMS = ["Fall 2027", "Spring 2028", "Fall 2028"];
+const TERMS_IN = ["Fall 2027", "Spring 2028", "Fall 2028"];
+const TERMS_CUR = ["Fall 2024", "Spring 2025", "Fall 2025", "Spring 2026", "Fall 2026"];
 
 function MajorPicker({ onSubmit, disabled }: Pick<Props, "onSubmit" | "disabled">) {
   const [q, setQ] = useState("");
@@ -94,26 +96,57 @@ function ApPicker({ onSubmit, disabled }: Pick<Props, "onSubmit" | "disabled">) 
   );
 }
 
+type Prior = NonNullable<ProfileUpdates["prior"]>[number];
+const CREDIT_KINDS: { id: Prior["credit"]; label: string }[] = [
+  { id: "dual", label: "Dual credit" }, { id: "transfer", label: "Other college" }, { id: "ib", label: "IB" }, { id: "cbe", label: "Credit by exam" }, { id: "other", label: "Other" },
+];
+
 function TransferPicker({ onSubmit, disabled }: Pick<Props, "onSubmit" | "disabled">) {
   const s = useStore();
   const [items, setItems] = useState<string[]>(s.profile.transfer);
+  const [prior, setPrior] = useState<Prior[]>(s.profile.prior ?? []);
   const [q, setQ] = useState("");
-  const add = () => {
-    const c = q.toUpperCase().replace(/([A-Z]{4})\s*(\d{4})/, "$1 $2").trim();
-    if (TCCN.some((r) => r.tccn === c)) { setItems((xs) => Array.from(new Set([...xs, c]))); setQ(""); }
-  };
-  const valid = TCCN.some((r) => r.tccn === q.toUpperCase().replace(/([A-Z]{4})\s*(\d{4})/, "$1 $2").trim());
+  const [ut, setUt] = useState("");
+  const [kind, setKind] = useState<Prior["credit"]>("dual");
+  const tccnCode = q.toUpperCase().replace(/([A-Z]{4})\s*(\d{4})/, "$1 $2").trim();
+  const valid = TCCN.some((r) => r.tccn === tccnCode);
+  const add = () => { if (valid) { setItems((xs) => Array.from(new Set([...xs, tccnCode]))); setQ(""); } };
+  const utCode = norm(ut);
+  const utValid = /^[A-Z][A-Z ]{0,5} \d{3}[A-Z]{0,2}$/.test(utCode);
+  const known = s.catalog.find((c) => c.code === utCode);
+  const addUt = () => { if (utValid) { setPrior((xs) => [...xs.filter((x) => x.code !== utCode), { code: utCode, credit: kind }]); setUt(""); } };
+  const summary = [...items, ...prior.map((p) => `${p.code} (${CREDIT_KINDS.find((k) => k.id === p.credit)?.label})`)];
   return (
-    <div style={{ display: "grid", gap: 8 }}>
-      <label className="quick-title" htmlFor="tccn">Texas course number (from your dual credit or community college transcript)</label>
-      <div className="btn-row">
-        <input id="tccn" className="input" style={{ maxWidth: 220 }} list="tccn-list" placeholder="e.g. HIST 1301" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} disabled={disabled} />
-        <datalist id="tccn-list">{TCCN.map((r) => <option key={r.tccn} value={r.tccn}>{`UT ${r.ut}`}</option>)}</datalist>
-        <button className="btn sm" onClick={add} disabled={disabled || !valid}><Plus aria-hidden="true" /> Add</button>
+    <div style={{ display: "grid", gap: 10 }}>
+      <div style={{ display: "grid", gap: 6 }}>
+        <label className="quick-title" htmlFor="tccn">Texas college course number (dual credit or community college)</label>
+        <div className="btn-row">
+          <input id="tccn" className="input" style={{ maxWidth: 200 }} list="tccn-list" placeholder="e.g. HIST 1301" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} disabled={disabled} />
+          <datalist id="tccn-list">{TCCN.map((r) => <option key={r.tccn} value={r.tccn}>{`UT ${r.ut}`}</option>)}</datalist>
+          <button className="btn sm" onClick={add} disabled={disabled || !valid}><Plus aria-hidden="true" /> Add</button>
+          {q && !valid && <span className="tiny">Not in Pathway&rsquo;s table. Enter it below as the UT course it counts as.</span>}
+        </div>
       </div>
-      {q && !valid && <div className="tiny">Pathway knows {TCCN.length} common course numbers. Pick one from the suggestions.</div>}
-      {items.length > 0 && <div className="ap-list">{items.map((c) => <span key={c} className="tag green" style={{ fontSize: 13.5, lineHeight: "24px" }}>{c} → {TCCN.find((r) => r.tccn === c)?.ut}<button className="card-btn" aria-label={`Remove ${c}`} onClick={() => setItems((xs) => xs.filter((x) => x !== c))}><X size={13} /></button></span>)}</div>}
-      <div className="btn-row"><button className="btn primary sm" onClick={() => onSubmit(items.length ? `I've passed ${items.join(", ")}.` : "No dual credit or college courses.", { transfer: items })} disabled={disabled}>{items.length ? "Save these courses" : "None"}</button></div>
+      <div style={{ display: "grid", gap: 6 }}>
+        <label className="quick-title" htmlFor="utc">Any other credit, entered as the UT course it counts as</label>
+        <div className="btn-row">
+          <input id="utc" className="input" style={{ maxWidth: 160 }} list="ut-list" placeholder="e.g. M 408M" value={ut} onChange={(e) => setUt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addUt(); } }} disabled={disabled} />
+          <datalist id="ut-list">{s.catalog.slice(0, 3000).map((c) => <option key={c.code} value={c.code}>{c.title}</option>)}</datalist>
+          <select className="select" style={{ width: "auto" }} value={kind} onChange={(e) => setKind(e.target.value as Prior["credit"])} aria-label="Type of credit" disabled={disabled}>
+            {CREDIT_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+          </select>
+          <button className="btn sm" onClick={addUt} disabled={disabled || !utValid}><Plus aria-hidden="true" /> Add</button>
+          {ut && utValid && <span className="tiny">{known ? known.title : "Not in Pathway's course list; it will be added as entered."}</span>}
+        </div>
+        <span className="tiny">Use UT&rsquo;s transfer tool (ATE) or your college&rsquo;s transfer guide to find the UT equivalent. Higher math like multivariable calculus or linear algebra counts here too.</span>
+      </div>
+      {summary.length > 0 && (
+        <div className="ap-list">
+          {items.map((c) => <span key={c} className="tag green" style={{ fontSize: 13.5, lineHeight: "24px" }}>{c} → {TCCN.find((r) => r.tccn === c)?.ut}<button className="card-btn" aria-label={`Remove ${c}`} onClick={() => setItems((xs) => xs.filter((x) => x !== c))}><X size={13} /></button></span>)}
+          {prior.map((p) => <span key={p.code} className="tag green" style={{ fontSize: 13.5, lineHeight: "24px" }}>{p.code} · {CREDIT_KINDS.find((k) => k.id === p.credit)?.label}<button className="card-btn" aria-label={`Remove ${p.code}`} onClick={() => setPrior((xs) => xs.filter((x) => x.code !== p.code))}><X size={13} /></button></span>)}
+        </div>
+      )}
+      <div className="btn-row"><button className="btn primary sm" onClick={() => onSubmit(summary.length ? `My other college credit: ${summary.join(", ")}.` : "No other college credit.", { transfer: items, prior })} disabled={disabled}>{summary.length ? "Save this credit" : "None"}</button></div>
     </div>
   );
 }
@@ -122,6 +155,7 @@ function CompletedPicker({ onSubmit, disabled }: Pick<Props, "onSubmit" | "disab
   const s = useStore();
   const [sems, setSems] = useState<number>(s.profile.semestersDone ?? 0);
   const [done, setDone] = useState<string[]>(s.profile.completed);
+  const [extra, setExtra] = useState("");
   const plan = s.program.plan;
   const codes = plan ? plan.semesters.slice(0, Math.max(sems + 1, 2)).flat().filter((x) => x.code) : [];
   return (
@@ -140,7 +174,17 @@ function CompletedPicker({ onSubmit, disabled }: Pick<Props, "onSubmit" | "disab
         </>
       )}
       {!plan && <div className="tiny">Loading your major&rsquo;s plan…</div>}
-      <div className="btn-row"><button className="btn primary sm" disabled={disabled || !sems} onClick={() => onSubmit(`I've finished ${sems} semester${sems === 1 ? "" : "s"}${done.length ? ` and passed ${done.join(", ")}` : ""}.`, { semestersDone: sems, completed: done })}>Save</button></div>
+      {sems > 0 && (
+        <div className="field">
+          <label className="quick-title" htmlFor="extra-done">Other UT courses you passed (codes, separated by commas)</label>
+          <input id="extra-done" className="input" placeholder="e.g. PSY 301, SDS 302F" value={extra} onChange={(e) => setExtra(e.target.value)} disabled={disabled} />
+        </div>
+      )}
+      <div className="btn-row"><button className="btn primary sm" disabled={disabled || !sems} onClick={() => {
+        const more = (extra.toUpperCase().match(/\b(?:[A-Z]{1,3} [A-Z]|[A-Z]{1,3})\s?\d{3}[A-Z]{0,2}\b/g) ?? []).map(norm);
+        const all = Array.from(new Set([...done, ...more]));
+        onSubmit(`I've finished ${sems} semester${sems === 1 ? "" : "s"}${all.length ? ` and passed ${all.join(", ")}` : ""}.`, { semestersDone: sems, completed: all });
+      }}>Save</button></div>
     </div>
   );
 }
@@ -157,7 +201,7 @@ export function QuickInput({ topic, status, onSubmit, disabled }: Props) {
   switch (topic) {
     case "major": body = <MajorPicker onSubmit={onSubmit} disabled={disabled} />; break;
     case "start":
-      body = (<><div className="quick-title">First semester at UT</div><div className="chips">{TERMS.map((t) => <button key={t} className="chip" onClick={() => onSubmit(`I start in ${t}.`, { startTerm: t })} disabled={disabled}>{t}</button>)}</div></>);
+      body = (<><div className="quick-title">First semester at UT</div><div className="chips">{(status === "incoming" ? TERMS_IN : TERMS_CUR).map((t) => <button key={t} className="chip" onClick={() => onSubmit(status === "incoming" ? `I start in ${t}.` : `I started in ${t}.`, { startTerm: t })} disabled={disabled}>{t}</button>)}</div></>);
       break;
     case "gpa":
       body = (
@@ -177,7 +221,7 @@ export function QuickInput({ topic, status, onSubmit, disabled }: Props) {
       body = (
         <>
           <div className="quick-title">Highest math finished</div>
-          <div className="chips">{["Calculus BC", "Calculus AB", "Precalculus", "Algebra II"].map((m) => <button key={m} className="chip" aria-pressed={math === m} onClick={() => setMath(m)} disabled={disabled}>{m}</button>)}</div>
+          <div className="chips">{["Beyond calculus (multivariable, linear algebra)", "Calculus BC", "Calculus AB", "Precalculus", "Algebra II"].map((m) => <button key={m} className="chip" aria-pressed={math === m} onClick={() => setMath(m)} disabled={disabled}>{m}</button>)}</div>
           <div className="quick-title">How comfortable are you with math?</div>
           <div className="chips">{(["low", "medium", "high"] as const).map((c) => <button key={c} className="chip" aria-pressed={conf === c} onClick={() => setConf(c)} disabled={disabled}>{c === "low" ? "Not very" : c === "medium" ? "Somewhat" : "Very"}</button>)}</div>
           <div className="btn-row"><button className="btn primary sm" disabled={disabled || !math || !conf} onClick={() => onSubmit(`I've finished ${math}, and I'm ${conf === "low" ? "not very" : conf === "medium" ? "somewhat" : "very"} comfortable with math.`, { highestMath: math, mathConfidence: conf as "low" })}>Save</button></div>

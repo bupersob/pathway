@@ -7,16 +7,16 @@ export type Topic = "major" | "start" | "gpa" | "math" | "ap" | "transfer" | "co
 
 export const TOPICS: Record<Status, Topic[]> = {
   incoming: ["major", "start", "gpa", "math", "ap", "transfer", "work", "summers", "experience"],
-  current: ["major", "completed", "gpa", "ap", "transfer", "work", "summers", "experience"],
+  current: ["major", "start", "completed", "gpa", "ap", "transfer", "work", "summers", "experience"],
 };
 
 export const TOPIC_LABEL: Record<Topic, string> = {
   major: "Intended major",
-  start: "First semester",
+  start: "First semester at UT",
   gpa: "GPA",
   math: "Math background",
   ap: "AP scores",
-  transfer: "Dual credit or college courses",
+  transfer: "Dual credit, IB, and other college credit",
   completed: "UT courses completed",
   work: "Work hours",
   summers: "Summer classes",
@@ -30,7 +30,7 @@ export function topicDone(t: Topic, p: Profile, asked: Set<Topic>): boolean {
     case "gpa": return p.gpa != null || asked.has("gpa");
     case "math": return Boolean(p.highestMath || p.mathConfidence);
     case "ap": return p.apScores.length > 0 || asked.has("ap");
-    case "transfer": return p.transfer.length > 0 || asked.has("transfer");
+    case "transfer": return p.transfer.length > 0 || (p.prior?.length ?? 0) > 0 || asked.has("transfer");
     case "completed": return p.semestersDone != null;
     case "work": return p.workHours != null;
     case "summers": return p.summers != null;
@@ -45,11 +45,11 @@ export function nextTopic(status: Status, p: Profile, asked: Set<Topic>): Topic 
 export function questionFor(t: Topic, status: Status, p: Profile): string {
   switch (t) {
     case "major": return status === "incoming" ? "What do you plan to major in? You can pick from the list or just type it." : "What is your major, or the one you are thinking of switching to?";
-    case "start": return "Which semester do you start at UT?";
+    case "start": return status === "incoming" ? "Which semester do you start at UT?" : "Which semester was your first one at UT?";
     case "gpa": return status === "incoming" ? "What is your high school GPA, and on what scale (4.0, 5.0, or 100)? You can skip this." : "What is your UT GPA so far? You can skip this.";
     case "math": return "What is the highest math class you have finished, and how comfortable do you feel with math?";
     case "ap": return "Which AP exams have you taken, and what did you score? For example: Calculus BC 5, Physics C: Mechanics 4. Say \"none\" if you have not taken any.";
-    case "transfer": return "Have you taken any dual credit or community college courses? Give their course numbers, like MATH 2305 or HIST 1301, or say \"none\".";
+    case "transfer": return "Have you earned any other college credit: dual credit, community college, IB, or courses at another university? List them with their course numbers (like MATH 2305 or HIST 1301), or the UT course they count as. Say \"none\" if not.";
     case "completed": return `How many semesters have you finished at UT? Then tick the courses from your ${p.majorName ?? "degree"} plan that you have already passed.`;
     case "work": return "About how many hours a week will you work during the semester? Zero is a fine answer.";
     case "summers": return "Are you open to taking classes over the summer, at UT or a community college?";
@@ -110,7 +110,10 @@ export function parseAnswer(t: Topic, text: string): { updates: ProfileUpdates; 
     case "transfer": {
       if (none(s)) return { updates: {}, understood: true };
       const tr = parseTransferText(s);
-      return { updates: { transfer: tr }, understood: tr.length > 0 };
+      const rest = s.toUpperCase().replace(/\b[A-Z]{4}\s?\d{4}\b/g, " ");
+      const ut = (rest.match(/\b(?:[A-Z]{1,3} [A-Z]|[A-Z]{1,3})\s?\d{3}[A-Z]{0,2}\b/g) ?? []).map(norm);
+      const credit = /\bib\b/i.test(s) ? "ib" : /dual/i.test(s) ? "dual" : "transfer";
+      return { updates: { transfer: tr, prior: ut.map((code) => ({ code, credit })) as ProfileUpdates["prior"] }, understood: tr.length + ut.length > 0 };
     }
     case "completed": {
       const n = num(s);

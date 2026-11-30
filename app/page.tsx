@@ -25,7 +25,7 @@ export default function Home() {
     <div className="page">
       <h1>Plan your UT Austin degree</h1>
       <p className="lead">
-        Pathway&rsquo;s AI advisor asks about your courses, grades, AP scores, and goals, then builds a semester-by-semester plan for your major. Every requirement on the plan comes from the official UT catalog and is checked by rules, not guessed by the AI.
+        A course planner for every UT Austin major. Pathway&rsquo;s AI advisor interviews you about the courses, credit, and goals you bring, then lays out a starting plan you can rearrange freely. Every requirement comes from the official UT catalog and is checked by rules, not guessed by the AI.
       </p>
 
       {resume && (
@@ -41,7 +41,7 @@ export default function Home() {
       <div className="choices">
         <button className="choice" onClick={() => start("incoming")}>
           <strong>I&rsquo;m an incoming freshman <ArrowRight aria-hidden="true" /></strong>
-          <span>Plan your first year from your high school courses, GPA, and AP scores.</span>
+          <span>Turn your high school courses, AP scores, and dual credit into a four-year plan.</span>
         </button>
         <button className="choice" onClick={() => start("current")}>
           <strong>I&rsquo;m a current UT student <ArrowRight aria-hidden="true" /></strong>
@@ -70,9 +70,9 @@ export default function Home() {
 
       <h2>What Pathway does for you</h2>
       <div className="facts">
-        <p><strong>Builds the whole plan</strong>Five majors are hand-checked against the catalog. The other 170-plus degree programs are read live from each program&rsquo;s official Plan of Study.</p>
-        <p><strong>Tells you which AP credit to claim</strong>UT charges $10 per credit hour to claim AP credit. Pathway shows which credits fill a requirement and which would cost money for nothing.</p>
-        <p><strong>Finds summer courses that transfer</strong>Matches open requirements to Texas community college courses using UT&rsquo;s common course numbering table.</p>
+        <p><strong>A starting plan, then it&rsquo;s yours</strong>The AI builds a full plan from your answers. Drag courses, add any of 2,500 UT courses, choose between options for each requirement, and keep several versions to compare branches.</p>
+        <p><strong>Counts everything you bring</strong>AP, IB, dual credit, other colleges, and math beyond calculus all fill requirements. Pathway tells you which AP credit is worth the $10-per-hour claim fee.</p>
+        <p><strong>AI suggestions you can check</strong>The AI suggests courses for open requirements from each requirement&rsquo;s real options, and every change it proposes is checked against verified prerequisites first.</p>
       </div>
 
       <hr className="divider" />

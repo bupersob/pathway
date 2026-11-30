@@ -8,6 +8,7 @@ export const PREREQS: Prereq[] = [
   { course: "C S 429", groups: [["C S 311", "C S 311H"], ["C S 314", "C S 314H"]], grade: "C-", source: "UT catalog course search, C S 429" },
   { course: "CH 320M", groups: [["CH 302", "CH 302H"]], grade: "C-", source: "UT catalog course search, CH 320M" },
   { course: "E M 319", groups: [["E M 306"], ["M 408D", "M 408M"]], grade: "C-", source: "UT catalog course search, E M 319" },
+  { course: "BIO 325", groups: [["BIO 311C", "BIO 311H"], ["BIO 311D"]], grade: "C-", source: "UT catalog course search, BIO 325" },
   { course: "ECE 333T", groups: [["ECE 312", "ECE 312H", "ECE 313"]], grade: "C-", source: "UT catalog, BSECE curriculum" },
 ];
 

@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import { ExternalLink, Sun } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { summerOptions, SUMMER_RULES } from "@/lib/summer";
-import { termLabels } from "@/lib/engine";
+import { startTermOf, termLabels } from "@/lib/engine";
 
 export default function Summer() {
   const s = useStore();
@@ -13,7 +13,7 @@ export default function Summer() {
   const options = useMemo(() => (plan ? summerOptions(plan) : []), [plan]);
   if (!s.hydrated) return <div className="page"><div className="loading-line" /></div>;
   const done = s.profile.status === "current" ? s.profile.semestersDone ?? 0 : 0;
-  const labels = termLabels(s.profile.startTerm || "Fall 2027", done + (plan?.semesters.length ?? 8) + 1).slice(done);
+  const labels = termLabels(startTermOf(s.profile), done + (plan?.semesters.length ?? 8) + 1).slice(done);
   const springs = labels.map((l, i) => ({ l, i })).filter((x) => x.l.startsWith("Spring") && x.i < (plan?.semesters.length ?? 0));
   const planned = plan ? plan.summers.flatMap((sum, i) => sum.map((slot) => ({ slot, i }))) : [];
 

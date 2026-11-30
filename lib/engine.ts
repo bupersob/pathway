@@ -25,6 +25,10 @@ export function matchSlot(code: string, slots: Slot[], taken: Set<string>): Slot
   return undefined;
 }
 
+export function startTermOf(p: Profile): string {
+  return p.startTerm || (p.status === "current" ? "Fall 2026" : "Fall 2027");
+}
+
 export function termLabels(start: string, count: number): string[] {
   const m = start.match(/(Fall|Spring)\s+(\d{4})/i);
   let season = m ? (m[1].toLowerCase() === "fall" ? "Fall" : "Spring") : "Fall";
@@ -68,7 +72,7 @@ export function buildPlan(program: ProgramPlan, profile: Profile, opts: BuildOpt
     const slot = matchSlot(cr.code, all, taken);
     if (!slot) { unused.push(cr); continue; }
     taken.add(slot.id);
-    credited.push({ ...slot, status: "credited", creditSource: cr.source, creditNote: cr.note });
+    credited.push({ ...slot, status: "credited", creditSource: cr.source, creditNote: cr.note, creditCode: cr.code });
   }
 
   let sems: PlacedSlot[][] = program.semesters.map((sem) =>
@@ -84,19 +88,14 @@ export function buildPlan(program: ProgramPlan, profile: Profile, opts: BuildOpt
   }
 
   const catalogLoads = program.semesters.map((sem) => sem.reduce((a, s) => a + s.hours, 0)).slice(done);
+  const caps = sems.map((_, i) => Math.min(catalogLoads[i] ?? 15, opts.maxLoad));
+  if (done > 0) sems = spill(sems, credited, caps.map((c, i) => (i === 0 ? Math.min(opts.firstLoad, opts.maxLoad) : Math.max(c, 15))));
   if (opts.compact) sems = compact(sems, credited, sems.map((_, i) => Math.min(catalogLoads[i] ?? 15, opts.maxLoad)));
 
-  // A lighter first term (from the readiness estimate) moves core placeholders to the next term.
-  if (done === 0 && sems.length > 1) {
-    let guard = 0;
-    while (load(sems[0]) > opts.firstLoad && guard++ < 6) {
-      const k = sems[0].findIndex((s) => !s.code && s.category === "core" && s.core !== "090");
-      if (k < 0) break;
-      sems[1].push(sems[0].splice(k, 1)[0]);
-    }
-  }
+  // A lighter first term (from the readiness estimate) moves courses to the next term.
+  if (sems.length > 1 && load(sems[0]) > opts.firstLoad) sems = spill(sems, credited, sems.map((_, i) => (i === 0 ? opts.firstLoad : 99)), 1);
 
-  const plan: Plan = { programSlug: program.slug, credited, unused, semesters: sems, summers: sems.map(() => []), firstTermLabel: profile.startTerm || "Fall 2027" };
+  const plan: Plan = { programSlug: program.slug, credited, unused, semesters: sems, summers: sems.map(() => []), firstTermLabel: startTermOf(profile) };
   return applyMoves(plan, opts.moves);
 }
 
@@ -164,6 +163,49 @@ function compact(sems: PlacedSlot[][], credited: PlacedSlot[], targets: number[]
     }
   }
   return out.filter((s) => s.length > 0);
+}
+
+function predecessorsOf(slot: Slot): string[] {
+  return mustPrecede(slot).flat();
+}
+function isPredecessorOfAnything(slot: Slot, sems: PlacedSlot[][]): boolean {
+  const codes = slotCodes(slot);
+  return sems.some((sem) => sem.some((x) => x !== slot && predecessorsOf(x).some((c) => codes.includes(c))));
+}
+
+/**
+ * Push courses later until each term is at or under its cap. Prefers courses whose own
+ * predecessor sits in the same term, then requirement placeholders, then courses nothing
+ * else depends on. Labs move with their lecture.
+ */
+function spill(sems: PlacedSlot[][], credited: PlacedSlot[], caps: number[], onlyFirst = 99): PlacedSlot[][] {
+  const out = sems.map((s) => [...s]);
+  for (let i = 0; i < out.length && i < onlyFirst; i++) {
+    const cap = caps[i] ?? 17;
+    let guard = 0;
+    while (load(out[i]) > cap && guard++ < 30) {
+      const here = out[i];
+      const score = (x: PlacedSlot) => {
+        const code = x.code ? norm(x.code) : "";
+        if (LAB_OF[code]) return -1; // labs follow their lecture instead
+        const predHere = predecessorsOf(x).some((c) => here.some((y) => y !== x && slotCodes(y).includes(c)));
+        if (predHere) return 4;
+        if (!x.code && x.core !== "090") return 3;
+        if (!x.code) return 0;
+        return isPredecessorOfAnything(x, out) ? 1 : 2;
+      };
+      const ranked = here.map((x, k) => ({ x, k, sc: score(x) })).filter((r) => r.sc > 0).sort((a, b) => b.sc - a.sc || b.k - a.k);
+      if (!ranked.length) break;
+      const pick = ranked[0].x;
+      if (i + 1 >= out.length) out.push([]);
+      const pickCode = pick.code ? norm(pick.code) : "";
+      const labs = here.filter((y) => y.code && LAB_OF[norm(y.code)]?.includes(pickCode));
+      out[i] = here.filter((y) => y !== pick && !labs.includes(y));
+      out[i + 1].push(pick, ...labs);
+    }
+  }
+  void credited;
+  return out;
 }
 
 export function applyMoves(plan: Plan, moves: Record<string, Location>): Plan {
@@ -244,6 +286,11 @@ export function validate(plan: Plan, program: ProgramPlan): Issue[] {
     const h = load(sum);
     if (h > 14) issues.push({ level: "warning", message: `Summer after term ${i + 1} has ${h} hours, which is more than two full summer sessions usually allow.` });
   });
+  const seen = new Set<string>();
+  for (let k = issues.length - 1; k >= 0; k--) {
+    const key = `${issues[k].slotId}|${issues[k].message}`;
+    if (seen.has(key)) issues.splice(k, 1); else seen.add(key);
+  }
   const planned = everything.reduce((a, s) => a + s.hours, 0);
   const credit = plan.credited.reduce((a, s) => a + s.hours, 0);
   if (planned + credit < program.totalHours) {

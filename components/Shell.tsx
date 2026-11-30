@@ -20,10 +20,12 @@ export function BrandMark() {
 const NAV = [
   { href: "/", label: "Home", icon: Home },
   { href: "/interview", label: "AI interview", icon: MessageSquare },
-  { href: "/plan", label: "Degree plan", icon: LayoutGrid },
+  { href: "/plan", label: "Course planner", icon: LayoutGrid },
   { href: "/credits", label: "AP credit", icon: Award },
-  { href: "/summer", label: "Summer courses", icon: Sun },
   { href: "/courses", label: "Course data", icon: BarChart3 },
+];
+const MORE = [
+  { href: "/summer", label: "Summer options", icon: Sun },
   { href: "/sources", label: "How it works", icon: BookOpen },
 ];
 
@@ -35,12 +37,13 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => setOpen(false), [path]);
 
   const counts: Record<string, string | undefined> = {
-    "/plan": s.issues.filter((i) => i.level === "error").length ? `${s.issues.filter((i) => i.level === "error").length} to fix` : undefined,
+    "/plan": s.activeIssues.filter((i) => i.level === "error").length ? `${s.activeIssues.filter((i) => i.level === "error").length} to fix` : s.schedules.length > 1 ? `${s.schedules.length} plans` : undefined,
     "/credits": s.decisions.length ? String(s.decisions.length) : undefined,
   };
 
   return (
     <div className="app">
+      <a className="skip-link" href="#main">Skip to content</a>
       <div className="topbar">
         <button className="btn ghost sm" onClick={() => setOpen(true)} aria-label="Open navigation"><Menu /></button>
         <Link href="/" className="brand" style={{ padding: 0 }}><BrandMark /> Pathway</Link>
@@ -58,11 +61,17 @@ export function Shell({ children }: { children: ReactNode }) {
               {counts[href] && <span className="count">{counts[href]}</span>}
             </Link>
           ))}
+          <div className="nav-label">More</div>
+          {MORE.map(({ href, label, icon: Icon }) => (
+            <Link key={href} href={href} aria-current={path === href ? "page" : undefined}><Icon aria-hidden="true" /> {label}</Link>
+          ))}
         </nav>
-        {s.profile.majorName && (
+        {s.schedules.length > 0 && (
           <>
-            <div className="nav-label">Your plan</div>
-            <div style={{ padding: "0 10px", fontSize: 13.5, color: "var(--ink-2)" }}>{s.profile.majorName}</div>
+            <div className="nav-label">Your plans</div>
+            {s.schedules.map((x) => (
+              <Link key={x.id} href="/plan" className="plan-link" aria-current={path === "/plan" && x.id === s.active?.id ? "true" : undefined} onClick={() => s.set({ activeId: x.id })}>{x.name}</Link>
+            ))}
           </>
         )}
         <div className="sidebar-foot">
@@ -81,7 +90,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <span>Student project. Not affiliated with or endorsed by UT Austin.</span>
         </div>
       </aside>
-      <main className="main" id="main">{children}</main>
+      <main className="main" id="main" tabIndex={-1}>{children}</main>
     </div>
   );
 }

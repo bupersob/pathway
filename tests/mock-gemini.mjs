@@ -23,6 +23,9 @@ http.createServer((req, res) => {
       if (/robot|club|research|job/i.test(last)) { updates.experience = last.slice(0, 200); updates.goals = "Mock goal"; }
       const next = topics[0] && !last.includes("(The student opened") ? topics[0] : topics[0];
       out = { reply: `(mock AI) Got it. Next: ${next ?? "all done"}.`, topic: next ?? "done", updates };
+    } else if (sys.includes("open requirements")) {
+      const slots = [...last.matchAll(/- id=(\S+) \| ([^|]+) \| options: ([^\n]*)/g)];
+      out = { suggestions: slots.map((m) => ({ id: m[1], code: (m[3].split(";")[0] || "").replace(/\s*\(.*$/, "").trim(), reason: "(mock AI) Fits your stated goals." })).filter((x) => x.code) };
     } else {
       const m = last.match(/Term (\d+) \([^)]*\): ([^\n]*)/g) || [];
       const core = /Visual and Performing Arts|U\.S\. History/.exec(last);

@@ -25,6 +25,7 @@ const SCHEMA = {
         apScores: { type: "ARRAY", nullable: true, items: { type: "OBJECT", properties: { exam: { type: "STRING" }, score: { type: "NUMBER" } }, required: ["exam", "score"] } },
         transfer: { type: "ARRAY", nullable: true, items: { type: "STRING" } },
         completed: { type: "ARRAY", nullable: true, items: { type: "STRING" } },
+        prior: { type: "ARRAY", nullable: true, items: { type: "OBJECT", properties: { code: { type: "STRING" }, credit: { type: "STRING", enum: ["ib", "dual", "transfer", "cbe", "other"] }, note: { type: "STRING", nullable: true } }, required: ["code", "credit"] } },
         semestersDone: nullableNum, workHours: nullableNum, summers: { type: "BOOLEAN", nullable: true },
         experience: nullableStr, goals: nullableStr,
       },
@@ -48,7 +49,8 @@ Rules:
 - majorName must be one of the catalog program names listed below, the closest match to what the student said.
 - AP exam names must be exactly one of: ${AP_EXAMS.join("; ")}. Scores are 1-5.
 - transfer = Texas Common Course Numbering codes like "MATH 2305" or "HIST 1301" for dual credit or community college courses the student passed.
-- completed = UT course codes like "M 408C" the student already passed (current students only).
+- completed = UT course codes like "M 408C" the student already passed at UT (current students only).
+- prior = any other college-level credit given as the UT course it counts as, e.g. {"code": "M 408M", "credit": "dual", "note": "Multivariable calculus at ACC"}. Use this for IB (credit "ib"), credit by exam ("cbe"), courses at other colleges ("transfer"), or dual credit the student describes by UT equivalent. If the student only names a course (like "linear algebra at a community college") without a code, ask once for the course number, or for its UT equivalent.
 - startTerm looks like "Fall 2027".
 - For the experience topic: ask one short follow-up question if their answer is vague, then summarize what they shared in "experience" and any career goal in "goals". Mention one concrete way it could shape their plan (for example a relevant elective area), without stating any requirement.
 - If the student says they have none for a topic (no AP exams, no dual credit), accept it and move on.

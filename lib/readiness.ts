@@ -33,7 +33,7 @@ export function readiness(p: Profile, program: ProgramPlan, grades?: GradeData):
 
   const hasCalc = p.apScores.some((s) => CALC_EXAMS.includes(s.exam) && s.score >= 3);
   const calcHeavy = program.semesters[0]?.some((s) => /^M 408/.test(s.code ?? ""));
-  if (calcHeavy && !hasCalc && (p.mathConfidence === "low" || /pre|algebra|geometry/i.test(p.highestMath ?? ""))) {
+  if (calcHeavy && !hasCalc && (p.mathConfidence === "low" || (/pre|algebra|geometry/i.test(p.highestMath ?? "") && !/beyond|linear|multivariable|calculus/i.test(p.highestMath ?? "")))) {
     notes.push("Your plan starts with calculus and you have not taken it yet. Ask your advisor about math placement, and keep your first term light enough that calculus gets your full attention.");
   }
   if (p.mathConfidence === "high" && hasCalc) notes.push("Your calculus background means you can start the math sequence with confidence.");
