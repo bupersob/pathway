@@ -1,4 +1,4 @@
-import { aiAvailable, lastModel } from "@/lib/server/gemini";
+import { aiAvailable, lastModel, probeModels } from "@/lib/server/gemini";
 import { POST as suggest } from "../suggest/route";
 import { POST as review } from "../review/route";
 import { POST as ask } from "../ask/route";
@@ -17,7 +17,9 @@ const call = async (fn: (r: Request) => Promise<Response>, body: unknown) => {
 
 /** GET /api/status -> {ai}. GET /api/status?check=1 runs each AI feature once on sample data (cached 10 minutes). */
 export async function GET(req: Request) {
-  if (!new URL(req.url).searchParams.get("check") || !aiAvailable()) return Response.json({ ai: aiAvailable() });
+  const check = new URL(req.url).searchParams.get("check");
+  if (check === "models" && aiAvailable()) return Response.json(await probeModels());
+  if (!check || !aiAvailable()) return Response.json({ ai: aiAvailable() });
   if (checked && Date.now() - checked.at < 600_000) return Response.json(checked.value);
   const value = {
     ai: true,

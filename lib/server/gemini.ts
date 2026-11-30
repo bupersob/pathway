@@ -27,6 +27,29 @@ async function discover(key: string): Promise<string[]> {
   } catch { return []; }
 }
 
+/** Tries a tiny request on each candidate model, in parallel, for the status check. */
+export async function probeModels(): Promise<unknown> {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) return { error: "no key" };
+  const list = await models(key);
+  const discoveredList = discovered?.list ?? [];
+  const results = await Promise.all(list.map(async (model) => {
+    const t0 = Date.now();
+    try {
+      const res = await fetch(`${ENDPOINT}/${model}:generateContent`, {
+        method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: 'Reply with the JSON {"ok": true}.' }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 256 } }),
+        signal: AbortSignal.timeout(20000),
+      });
+      const text = await res.text();
+      let detail = text.slice(0, 160);
+      try { const j = JSON.parse(text); detail = j.error?.message?.slice(0, 160) ?? JSON.stringify({ finish: j.candidates?.[0]?.finishReason, text: j.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text).join("").slice(0, 60), usage: j.usageMetadata }); } catch { /* keep raw */ }
+      return { model, status: res.status, ms: Date.now() - t0, detail };
+    } catch (e) { return { model, status: 0, ms: Date.now() - t0, detail: String(e).slice(0, 120) }; }
+  }));
+  return { discovered: discoveredList, results };
+}
+
 async function models(key: string): Promise<string[]> {
   const list = [process.env.GEMINI_MODEL, ...(await discover(key)), ...FALLBACK].filter(Boolean) as string[];
   return Array.from(new Set(list)).slice(0, 8);
