@@ -18,7 +18,8 @@ export default function Courses() {
   const rows = useMemo(() => {
     if (!s.grades) return [];
     const t = q.toLowerCase().trim();
-    let list = Object.entries(s.grades.courses).map(([code, v]) => ({ code, ...v }));
+    // Graduate courses (last two digits 80-99) are left out, as everywhere else in Pathway.
+    let list = Object.entries(s.grades.courses).filter(([code]) => Number(code.match(/\d(\d\d)[A-Z]*$/)?.[1] ?? 0) < 80).map(([code, v]) => ({ code, ...v }));
     if (onlyPlan && planCodes.size) list = list.filter((r) => planCodes.has(r.code));
     if (t) list = list.filter((r) => r.code.toLowerCase().includes(t) || r.t.toLowerCase().includes(t));
     list.sort((a, b) => {
@@ -55,7 +56,7 @@ export default function Courses() {
   return (
     <div className="page" style={{ maxWidth: 1040 }}>
       <h1>Course data</h1>
-      <p className="lead">Recent grade distributions for {s.grades ? Object.keys(s.grades.courses).length.toLocaleString() : "UT"} courses, combined across every section from {s.grades?.terms[0] ?? "Fall 2023"} to {s.grades?.terms.at(-1) ?? "Fall 2025"}. Pathway uses these numbers to flag tough early courses on your plan.</p>
+      <p className="lead">Recent grade distributions for {s.grades ? Object.keys(s.grades.courses).filter((c) => Number(c.match(/\d(\d\d)[A-Z]*$/)?.[1] ?? 0) < 80).length.toLocaleString() : "UT"} undergraduate courses, combined across every section from {s.grades?.terms[0] ?? "Fall 2023"} to {s.grades?.terms.at(-1) ?? "Fall 2025"}. Pathway uses these numbers to flag tough early courses on your plan.</p>
 
       <div className="btn-row" style={{ marginBottom: 12 }}>
         <label className="visually-hidden" htmlFor="course-q">Search courses</label>
